@@ -405,6 +405,12 @@ def fetch_latest_prices(allow_local_fallback: bool = False) -> pd.DataFrame:
 def extract_rows_from_bin(bin_path: str) -> list:
     if not os.path.exists(bin_path) or os.path.getsize(bin_path) < 100: return []
     content = open(bin_path, "rb").read()
+    if content.startswith(b"CODAL_ROWS_JSON:"):
+        try:
+            data = json.loads(content[len(b"CODAL_ROWS_JSON:"):].decode("utf-8"))
+            return data if isinstance(data, list) else []
+        except Exception:
+            return []
     def parse_bytes(raw):
         out, head = [], raw[:2000].lower()
         if b"<table" in head or b"<html" in head or b"<tr" in head:
@@ -430,6 +436,65 @@ def extract_rows_from_bin(bin_path: str) -> list:
             for m in zf.namelist(): all_rows.extend(parse_bytes(zf.read(m)))
     else: all_rows.extend(parse_bytes(content))
     return all_rows
+
+
+def fetch_codal_html_interim_rows(letter_url: str, session_obj=None) -> list:
+    """استخراج جدول‌های صورت سود و زیان، وضعیت مالی و جریان نقد از صفحه HTML کدال (var datasource).
+    در گزارش‌های تلفیقی/میاندوره‌ای جدید کدال (V9) که لینک اکسل فقط فریم‌ست خالی برمی‌گرداند،
+    ابتدا شیت‌های شرکت اصلی (1=سودوزیان، 0=ترازنامه، 9=جریان‌نقد) و در نبود آن شیت‌های تلفیقی (13، 14، 15) خوانده می‌شود.
+    """
+    if not letter_url:
+        return []
+    s = session_obj or session
+    base = letter_url if str(letter_url).startswith("http") else urljoin("https://codal.ir", str(letter_url))
+    html_headers = {
+        "User-Agent": HEADERS["User-Agent"],
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        "Accept-Language": HEADERS["Accept-Language"],
+        "Referer": "https://codal.ir/",
+    }
+
+    def _fetch_sheet_rows(sheet_id: int) -> list:
+        sep = "&" if "?" in base else "?"
+        url = f"{base}{sep}sheetId={sheet_id}"
+        for attempt in range(2):
+            try:
+                r = s.get(url, headers=html_headers, timeout=(15, 30))
+                if r.status_code != 200:
+                    time.sleep(0.8)
+                    continue
+                idx = r.text.find("var datasource = ")
+                if idx < 0:
+                    if attempt == 0:
+                        time.sleep(1.0)
+                        continue
+                    return []
+                ds, _ = json.JSONDecoder().raw_decode(r.text[idx + len("var datasource = "):])
+                out_rows = []
+                for sh in ds.get("sheets", []):
+                    for tb in sh.get("tables", []):
+                        by_row = {}
+                        for c in tb.get("cells", []):
+                            by_row.setdefault(c.get("rowSequence"), []).append((c.get("columnSequence"), c.get("value")))
+                        for rk in sorted(by_row.keys()):
+                            vals = [str(v) if v is not None else "" for _, v in sorted(by_row[rk])]
+                            if any(norm(x) for x in vals):
+                                out_rows.append(vals)
+                return out_rows
+            except Exception:
+                if attempt == 0:
+                    time.sleep(0.8)
+                    continue
+                return []
+        return []
+
+    solo_is = _fetch_sheet_rows(1)
+    if solo_is:
+        return solo_is + _fetch_sheet_rows(0) + _fetch_sheet_rows(9)
+    cons_is = _fetch_sheet_rows(13)
+    if cons_is:
+        return cons_is + _fetch_sheet_rows(14) + _fetch_sheet_rows(15)
+    return []
 
 def parse_monthly_rows(rows: list) -> dict:
     res = {
@@ -853,31 +918,38 @@ def _fetch_one_codal_missing(sym: str, need_i: bool, need_m: bool, is_inv: bool,
     s_loc.headers.update(HEADERS)
     safe_sym = re.sub(r"[^\w\-]", "_", norm(sym))
 
-    def _download_and_parse(excel_url: str, title: str, is_monthly: bool) -> bool:
+    def _download_and_parse(excel_url: str, title: str, is_monthly: bool, letter_url: str = "") -> bool:
         try:
             bin_path = os.path.join(CACHE_DIR, f"{safe_sym}_{'m' if is_monthly else 'i'}.bin")
-            full_url = excel_url if excel_url.startswith("http") else urljoin("https://codal.ir", excel_url)
-            resp = s_loc.get(full_url, timeout=(20, 45))
-            if resp.status_code == 200 and len(resp.content) > 5000:
-                with open(bin_path, "wb") as f:
-                    f.write(resp.content)
-                rows = extract_rows_from_bin(bin_path)
-                if not rows:
-                    return False
-                parsed = parse_monthly_rows(rows) if is_monthly else parse_interim_rows(rows)
-                is_valid = (
-                    (pd.notna(parsed.get("ارزش_بازار_پرتفوی")) or pd.notna(parsed.get("فروش_آبان_1405")) or pd.notna(parsed.get("بهای_تمام_شده_غیربورسی")))
-                    if is_monthly
-                    else (pd.notna(parsed.get("حقوق_مالکانه")) if is_inv else (pd.notna(parsed.get("سود_خالص_دوره")) or pd.notna(parsed.get("حقوق_مالکانه"))))
-                )
-                if is_valid:
-                    out["updates"]["عنوان_ماهانه" if is_monthly else "عنوان_صورت_مالی"] = norm(title)
-                    if not is_monthly and pd.notna(detect_months(title)):
-                        out["updates"]["طول_دوره_ماه"] = detect_months(title)
-                    for k, v in parsed.items():
-                        if pd.notna(v):
-                            out["updates"][k] = v
-                    return True
+            rows = []
+            if excel_url:
+                full_url = excel_url if excel_url.startswith("http") else urljoin("https://codal.ir", excel_url)
+                resp = s_loc.get(full_url, timeout=(20, 45))
+                if resp.status_code == 200 and len(resp.content) > 5000:
+                    with open(bin_path, "wb") as f:
+                        f.write(resp.content)
+                    rows = extract_rows_from_bin(bin_path)
+            if not rows and (not is_monthly) and letter_url:
+                rows = fetch_codal_html_interim_rows(letter_url, session_obj=s_loc)
+                if rows:
+                    with open(bin_path, "wb") as f:
+                        f.write(b"CODAL_ROWS_JSON:" + json.dumps(rows, ensure_ascii=False).encode("utf-8"))
+            if not rows:
+                return False
+            parsed = parse_monthly_rows(rows) if is_monthly else parse_interim_rows(rows)
+            is_valid = (
+                (pd.notna(parsed.get("ارزش_بازار_پرتفوی")) or pd.notna(parsed.get("فروش_آبان_1405")) or pd.notna(parsed.get("بهای_تمام_شده_غیربورسی")))
+                if is_monthly
+                else (pd.notna(parsed.get("حقوق_مالکانه")) if is_inv else (pd.notna(parsed.get("سود_خالص_دوره")) or pd.notna(parsed.get("حقوق_مالکانه"))))
+            )
+            if is_valid:
+                out["updates"]["عنوان_ماهانه" if is_monthly else "عنوان_صورت_مالی"] = norm(title)
+                if not is_monthly and pd.notna(detect_months(title)):
+                    out["updates"]["طول_دوره_ماه"] = detect_months(title)
+                for k, v in parsed.items():
+                    if pd.notna(v):
+                        out["updates"][k] = v
+                return True
         except Exception:
             return False
         return False
@@ -892,12 +964,20 @@ def _fetch_one_codal_missing(sym: str, need_i: bool, need_m: bool, is_inv: bool,
             if r.status_code != 200:
                 return
             letters = r.json().get("Letters", [])
-            cands = [it for it in letters if it.get("HasExcel") and it.get("ExcelUrl")]
-            if not is_monthly:
-                non_cons = [it for it in cands if "تلفیقی" not in norm(it.get("Title", ""))]
-                cands = non_cons if non_cons else cands
+            if is_monthly:
+                cands = [it for it in letters if it.get("HasExcel") and it.get("ExcelUrl")]
+            else:
+                cands = [it for it in letters if (it.get("HasExcel") and it.get("ExcelUrl")) or (it.get("HasHtml") and it.get("Url"))]
+                def _interim_priority(it):
+                    t = norm(it.get("Title", ""))
+                    ym = _extract_jalali_ym(t)
+                    ym_key = (int(ym[0]), int(ym[1])) if (pd.notna(ym[0]) and pd.notna(ym[1])) else (0, 0)
+                    is_aud = 1 if "حسابرسی شده" in t else 0
+                    is_solo = 0 if "تلفیقی" in t else 1
+                    return (ym_key, is_aud, is_solo)
+                cands.sort(key=_interim_priority, reverse=True)
             for it in cands[:(5 if not is_monthly else 2)]:
-                if _download_and_parse(it.get("ExcelUrl") or "", it.get("Title", ""), is_monthly):
+                if _download_and_parse(it.get("ExcelUrl") or "", it.get("Title", ""), is_monthly, letter_url=it.get("Url") or ""):
                     return
         except Exception:
             return
@@ -2468,8 +2548,8 @@ def run_daily_update(offline: bool = False, reparse: bool = False):
         recent_letters = fetch_all_recent_codal(from_d, to_d)
 
         for item in recent_letters:
-            tno, sym, title, excel_rel = str(item.get("TracingNo")), norm(item.get("Symbol")), norm(item.get("Title")), item.get("ExcelUrl") or ""
-            if not sym or not excel_rel or tno in seen_tracing or sym not in df_master["نماد"].values:
+            tno, sym, title, excel_rel, letter_rel = str(item.get("TracingNo")), norm(item.get("Symbol")), norm(item.get("Title")), item.get("ExcelUrl") or "", item.get("Url") or ""
+            if not sym or (not excel_rel and not letter_rel) or tno in seen_tracing or sym not in df_master["نماد"].values:
                 continue
             is_m = ("گزارش فعالیت ماهانه" in title) or ("صورت وضعیت پرتفوی" in title)
             is_i = any(k in title for k in ["صورت‌های مالی", "صورتهای مالی", "میاندوره‌ای"])
@@ -2479,23 +2559,35 @@ def run_daily_update(offline: bool = False, reparse: bool = False):
             safe_sym = re.sub(r"[^\w\-]", "_", sym)
             bin_path = os.path.join(CACHE_DIR, f"{safe_sym}_{'m' if is_m else 'i'}.bin")
             try:
-                resp = session.get(urljoin("https://codal.ir", excel_rel), timeout=(20, 35))
-                if resp.status_code == 200 and len(resp.content) > 200:
-                    with open(bin_path, "wb") as f:
-                        f.write(resp.content)
-                    rows = extract_rows_from_bin(bin_path)
-                    idx = df_master.index[df_master["نماد"] == sym][0]
-                    parsed = parse_monthly_rows(rows) if is_m else parse_interim_rows(rows)
-                    df_master.at[idx, "عنوان_ماهانه" if is_m else "عنوان_صورت_مالی"] = title
-                    if not is_m and pd.notna(detect_months(title)):
-                        df_master.at[idx, "طول_دوره_ماه"] = detect_months(title)
-                    for k, v in parsed.items():
-                        if pd.notna(v):
-                            df_master.at[idx, k] = v
-                    seen_tracing.add(tno)
-                    updated_syms.append(sym)
-                    print(f"به‌روزرسانی جدید: {sym} | {title}")
-                    time.sleep(random.uniform(1.5, 2.2))
+                rows = []
+                if excel_rel:
+                    resp = session.get(urljoin("https://codal.ir", excel_rel), timeout=(20, 35))
+                    if resp.status_code == 200 and len(resp.content) > 5000:
+                        with open(bin_path, "wb") as f:
+                            f.write(resp.content)
+                        rows = extract_rows_from_bin(bin_path)
+                if not rows and is_i and letter_rel:
+                    rows = fetch_codal_html_interim_rows(letter_rel, session_obj=session)
+                    if rows:
+                        with open(bin_path, "wb") as f:
+                            f.write(b"CODAL_ROWS_JSON:" + json.dumps(rows, ensure_ascii=False).encode("utf-8"))
+                if not rows:
+                    continue
+                idx = df_master.index[df_master["نماد"] == sym][0]
+                parsed = parse_monthly_rows(rows) if is_m else parse_interim_rows(rows)
+                has_valid_data = any(pd.notna(v) for v in parsed.values())
+                if not has_valid_data:
+                    continue
+                df_master.at[idx, "عنوان_ماهانه" if is_m else "عنوان_صورت_مالی"] = title
+                if not is_m and pd.notna(detect_months(title)):
+                    df_master.at[idx, "طول_دوره_ماه"] = detect_months(title)
+                for k, v in parsed.items():
+                    if pd.notna(v):
+                        df_master.at[idx, k] = v
+                seen_tracing.add(tno)
+                updated_syms.append(sym)
+                print(f"به‌روزرسانی جدید: {sym} | {title}")
+                time.sleep(random.uniform(1.5, 2.2))
             except Exception:
                 continue
 
