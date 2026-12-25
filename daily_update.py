@@ -1734,6 +1734,15 @@ def save_final_workbook(df_ops_top: pd.DataFrame, df_inv_all: pd.DataFrame, df_o
         ws_i.conditional_formatting.add(f"L4:L{last_ri}", FormulaRule(formula=["AND(ISNUMBER(L4),L4>=45)"], fill=fill_green, font=f_pos))
         ws_i.conditional_formatting.add(f"L4:L{last_ri}", FormulaRule(formula=["AND(ISNUMBER(L4),L4<0)"], fill=fill_red, font=f_neg))
     try:
+        from pathlib import Path
+        from portfolio_sheet import add_portfolio_sheet_to_workbook, find_default_portfolio_file
+        port_file = find_default_portfolio_file([Path.cwd(), Path(__file__).resolve().parent])
+        if port_file is not None:
+            p_stats = add_portfolio_sheet_to_workbook(wb, port_file, jalali_today=jalali_today)
+            print(f"شیت «پورتفوی من» از فایل {port_file.name} اضافه شد ({p_stats['ops_count']} تولیدی، {p_stats['inv_count']} هلدینگ).")
+    except Exception as e:
+        print(f"هشدار: افزودن شیت پورتفوی من با خطا مواجه شد: {e}")
+    try:
         wb.save(output_path)
         return output_path
     except PermissionError:
