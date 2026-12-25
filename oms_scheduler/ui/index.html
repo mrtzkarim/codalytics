@@ -1,0 +1,1191 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>زمان‌بند سفارش | OMS</title>
+  <style>
+    @font-face {
+      font-family: "Vazirmatn";
+      src: url("/fonts/Vazirmatn.woff2") format("woff2");
+      font-weight: 100 900;
+      font-style: normal;
+      font-display: swap;
+    }
+
+    :root {
+      --bg: #0c111b;
+      --surface: #131a29;
+      --surface-soft: #0f1623;
+      --border: #222d42;
+      --text: #edf2fa;
+      --muted: #8a99b5;
+      --accent: #3b82f6;
+      --accent-hover: #2563eb;
+      --green: #10b981;
+      --green-hover: #059669;
+      --green-soft: rgba(16, 185, 129, 0.13);
+      --amber: #f59e0b;
+      --amber-soft: rgba(245, 158, 11, 0.13);
+      --red: #ef4444;
+      --red-soft: rgba(239, 68, 68, 0.14);
+      --radius: 14px;
+    }
+
+    [data-theme="light"] {
+      --bg: #f5f7fb;
+      --surface: #ffffff;
+      --surface-soft: #f8fafc;
+      --border: #e2e8f0;
+      --text: #0f172a;
+      --muted: #64748b;
+      --accent: #2563eb;
+      --accent-hover: #1d4ed8;
+      --green: #059669;
+      --green-hover: #047857;
+      --green-soft: rgba(5, 150, 105, 0.1);
+      --amber: #d97706;
+      --amber-soft: rgba(217, 119, 6, 0.1);
+      --red: #dc2626;
+      --red-soft: rgba(220, 38, 38, 0.1);
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      font-family: "Vazirmatn", Tahoma, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.6;
+      min-height: 100vh;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    button, input, select, textarea {
+      font-family: "Vazirmatn", Tahoma, sans-serif;
+    }
+
+    .ltr {
+      direction: ltr;
+      unicode-bidi: isolate;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .mono {
+      font-family: Consolas, "Cascadia Code", monospace;
+      direction: ltr;
+      unicode-bidi: isolate;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .hidden { display: none !important; }
+
+    /* Layout */
+    .shell {
+      max-width: 680px;
+      margin: 0 auto;
+      padding: 20px 16px 56px;
+    }
+
+    /* Slim Header */
+    .header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 22px;
+    }
+
+    .title-wrap {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: var(--muted);
+      flex-shrink: 0;
+    }
+    .dot.ok { background: var(--green); box-shadow: 0 0 10px var(--green); }
+    .dot.run { background: var(--accent); box-shadow: 0 0 10px var(--accent); }
+    .dot.warn { background: var(--amber); }
+
+    .header h1 {
+      margin: 0;
+      font-size: 17px;
+      font-weight: 700;
+      letter-spacing: -0.2px;
+    }
+
+    .header-meta {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .clock {
+      font-size: 16px;
+      font-weight: 700;
+      color: var(--text);
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 5px 12px;
+    }
+
+    .icon-btn {
+      width: 36px;
+      height: 36px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--muted);
+      cursor: pointer;
+      display: grid;
+      place-items: center;
+      font-size: 15px;
+      transition: color 0.15s, border-color 0.15s;
+    }
+    .icon-btn:hover { color: var(--text); border-color: var(--muted); }
+
+    /* Cards */
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 18px 20px;
+      margin-bottom: 14px;
+    }
+
+    .card-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 14px;
+    }
+
+    .step-label {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 15px;
+      font-weight: 700;
+    }
+
+    .step-num {
+      width: 24px;
+      height: 24px;
+      border-radius: 7px;
+      background: var(--surface-soft);
+      border: 1px solid var(--border);
+      display: grid;
+      place-items: center;
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--muted);
+    }
+
+    .pill {
+      font-size: 11.5px;
+      font-weight: 600;
+      padding: 3px 9px;
+      border-radius: 999px;
+      background: var(--surface-soft);
+      color: var(--muted);
+      border: 1px solid var(--border);
+    }
+    .pill.ok { background: var(--green-soft); color: var(--green); border-color: transparent; }
+    .pill.warn { background: var(--amber-soft); color: var(--amber); border-color: transparent; }
+    .pill.err { background: var(--red-soft); color: var(--red); border-color: transparent; }
+
+    /* Inputs */
+    .hint {
+      font-size: 12px;
+      color: var(--muted);
+      margin: 0 0 10px;
+    }
+
+    input[type="text"],
+    input[type="number"],
+    select,
+    textarea {
+      width: 100%;
+      background: var(--surface-soft);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 12px;
+      font-size: 13.5px;
+      outline: none;
+      transition: border-color 0.15s;
+    }
+
+    input:focus, select:focus, textarea:focus {
+      border-color: var(--accent);
+    }
+
+    textarea {
+      resize: vertical;
+      min-height: 84px;
+      font-size: 12px;
+    }
+
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px;
+    }
+
+    @media (max-width: 520px) {
+      .grid-2 { grid-template-columns: 1fr; }
+    }
+
+    .field label {
+      display: block;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--muted);
+      margin-bottom: 5px;
+    }
+
+    /* Target Time Row */
+    .target-row {
+      display: flex;
+      gap: 10px;
+      align-items: flex-end;
+      margin-bottom: 14px;
+    }
+
+    .target-row .field { flex: 1; margin: 0; }
+
+    .target-input {
+      font-size: 22px !important;
+      font-weight: 700;
+      text-align: center;
+      letter-spacing: 1px;
+      padding: 10px 12px !important;
+    }
+
+    /* Buttons */
+    .btn {
+      border: 1px solid transparent;
+      border-radius: 10px;
+      padding: 10px 16px;
+      font-size: 13.5px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.15s, opacity 0.15s;
+      color: #fff;
+      background: var(--accent);
+      white-space: nowrap;
+    }
+    .btn:hover:not(:disabled) { background: var(--accent-hover); }
+    .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+
+    .btn-green { background: var(--green); }
+    .btn-green:hover:not(:disabled) { background: var(--green-hover); }
+
+    .btn-red { background: var(--red); }
+    .btn-red:hover:not(:disabled) { background: #dc2626; }
+
+    .btn-ghost {
+      background: transparent;
+      border-color: var(--border);
+      color: var(--text);
+    }
+    .btn-ghost:hover:not(:disabled) { background: var(--surface-soft); }
+
+    .btn-link {
+      background: none;
+      border: none;
+      color: var(--accent);
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+      padding: 2px 4px;
+    }
+    .btn-link:hover { text-decoration: underline; }
+
+    .actions-main {
+      display: grid;
+      grid-template-columns: 1.5fr 1fr;
+      gap: 10px;
+    }
+
+    @media (max-width: 520px) {
+      .actions-main { grid-template-columns: 1fr; }
+    }
+
+    .btn-big {
+      padding: 13px 18px;
+      font-size: 14.5px;
+    }
+
+    .row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    /* Ping Inline Summary */
+    .inline-info {
+      font-size: 12.5px;
+      color: var(--muted);
+      background: var(--surface-soft);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      padding: 8px 12px;
+      margin-bottom: 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    /* Countdown Active State */
+    .countdown-box {
+      text-align: center;
+      padding: 16px 10px 6px;
+    }
+
+    .countdown-num {
+      font-size: 46px;
+      font-weight: 800;
+      color: var(--accent);
+      letter-spacing: 1px;
+      line-height: 1.2;
+      margin: 6px 0 8px;
+    }
+
+    .countdown-status {
+      font-size: 13px;
+      color: var(--muted);
+      margin-bottom: 16px;
+    }
+
+    /* Collapsible Advanced */
+    details.subtle {
+      margin-top: 14px;
+      border-top: 1px solid var(--border);
+      padding-top: 12px;
+    }
+
+    details.subtle summary {
+      cursor: pointer;
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--muted);
+      list-style: none;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      user-select: none;
+    }
+    details.subtle summary::-webkit-details-marker { display: none; }
+    details.subtle summary::after { content: "▾"; font-size: 13px; }
+    details.subtle[open] summary::after { content: "▴"; }
+
+    .details-body { margin-top: 14px; }
+
+    /* Compact Table */
+    .table-wrap {
+      overflow-x: auto;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12.5px;
+    }
+
+    th, td {
+      padding: 8px 10px;
+      border-bottom: 1px solid var(--border);
+      text-align: right;
+      white-space: nowrap;
+    }
+    th { background: var(--surface-soft); color: var(--muted); font-weight: 600; }
+    tr:last-child td { border-bottom: none; }
+    .clip { max-width: 190px; overflow: hidden; text-overflow: ellipsis; }
+
+    /* Modal */
+    .modal-bg {
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.6);
+      display: grid;
+      place-items: center;
+      z-index: 90;
+      padding: 16px;
+    }
+
+    .modal {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      max-width: 440px;
+      width: 100%;
+      padding: 20px;
+    }
+
+    .modal h3 { margin: 0 0 10px; font-size: 16px; }
+    .modal-box {
+      background: var(--surface-soft);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 12px;
+      font-size: 12.5px;
+      margin-bottom: 16px;
+      max-height: 220px;
+      overflow-y: auto;
+    }
+
+    /* Toast */
+    .toasts {
+      position: fixed;
+      bottom: 18px;
+      left: 18px;
+      z-index: 100;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .toast {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-right: 3px solid var(--accent);
+      border-radius: 10px;
+      padding: 10px 14px;
+      font-size: 13px;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
+    }
+    .toast.ok { border-right-color: var(--green); }
+    .toast.err { border-right-color: var(--red); }
+    .toast.warn { border-right-color: var(--amber); }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <!-- Minimal Header -->
+    <header class="header">
+      <div class="title-wrap">
+        <span id="statusDot" class="dot"></span>
+        <h1>زمان‌بند سفارش بورس</h1>
+      </div>
+      <div class="header-meta">
+        <div id="liveClock" class="clock mono">--:--:--.---</div>
+        <button id="themeBtn" class="icon-btn" type="button" title="تغییر تم روشن / تیره">◐</button>
+      </div>
+    </header>
+
+    <!-- STEP 1: ORDER / CURL -->
+    <section class="card">
+      <div class="card-head">
+        <div class="step-label">
+          <span class="step-num">۱</span>
+          <span>اطلاعات سفارش</span>
+        </div>
+        <div class="row" style="gap: 8px;">
+          <span id="orderStatusPill" class="pill">...</span>
+          <button id="toggleCurlBtn" class="btn-link hidden" type="button" onclick="toggleCurlBox()">تغییر cURL</button>
+        </div>
+      </div>
+
+      <!-- cURL Import Box (auto-shown when placeholder, hidden once configured) -->
+      <div id="curlBox">
+        <p class="hint">
+          در Chrome کلید <span class="mono">F12</span> ← تب <strong>Network</strong> ← روی درخواست ثبت سفارش راست‌کلیک ← <strong>Copy as cURL</strong> و اینجا Paste کنید:
+        </p>
+        <textarea id="curlInput" class="mono" placeholder="curl 'https://mofidonline.com/apigateway/api/v1/Order/send' -H ..."></textarea>
+        <div class="row" style="margin-top: 10px;">
+          <input id="quickWarmupInput" type="text" class="ltr" style="flex: 1;" placeholder="آدرس Warmup (اختیاری، مثلاً serverTime)" />
+          <button id="importCurlBtn" class="btn" type="button" onclick="importCurl()">ثبت cURL</button>
+        </div>
+      </div>
+
+      <!-- Compact Order Summary & Editable Fields (shown once configured) -->
+      <div id="orderReadyBox" class="hidden">
+        <div class="inline-info" style="margin-bottom: 12px;">
+          <span id="orderHostText" class="mono" style="color: var(--text); font-weight: 600;"></span>
+          <span id="authSummaryText"></span>
+        </div>
+        <div id="payloadFieldsGrid" class="grid-2"></div>
+        <div class="row" style="margin-top: 12px; justify-content: flex-end;">
+          <button class="btn btn-ghost" type="button" onclick="saveOrderFields()">ذخیره تغییرات سفارش</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- STEP 2: TARGET TIME & RUN -->
+    <section class="card">
+      <div class="card-head">
+        <div class="step-label">
+          <span class="step-num">۲</span>
+          <span>ساعت هدف و ارسال</span>
+        </div>
+        <button id="pingBtn" class="btn-link" type="button" onclick="runBenchmark()">تست ساعت و پینگ</button>
+      </div>
+
+      <!-- Idle View -->
+      <div id="idleRunView">
+        <div class="target-row">
+          <div class="field">
+            <label for="targetTimeInput">ساعت شروع ارسال (ساعت:دقیقه:ثانیه.میلی‌ثانیه)</label>
+            <input id="targetTimeInput" type="text" class="mono target-input" placeholder="08:44:59.950" />
+          </div>
+          <button class="btn btn-ghost" style="height: 52px;" type="button" onclick="saveTimingSettings()">ذخیره</button>
+        </div>
+
+        <div id="pingSummaryBar" class="inline-info hidden"></div>
+
+        <div class="actions-main">
+          <button id="liveRunBtn" class="btn btn-green btn-big" type="button" onclick="openLiveConfirm()">
+            شروع و ارسال سفارش
+          </button>
+          <button id="mockRunBtn" class="btn btn-ghost btn-big" type="button" onclick="startMockRun()">
+            تست آزمایشی
+          </button>
+        </div>
+      </div>
+
+      <!-- Active Running View -->
+      <div id="runningView" class="countdown-box hidden">
+        <div id="runningModeTag" class="pill ok" style="margin-bottom: 6px;">در حال اجرا</div>
+        <div id="countdownDigits" class="countdown-num mono">--:--.---</div>
+        <div id="countdownStageText" class="countdown-status">در حال آماده‌سازی...</div>
+        <button class="btn btn-red btn-big" type="button" onclick="cancelJob()" style="min-width: 180px;">
+          لغو فوری
+        </button>
+      </div>
+
+      <!-- Quiet Advanced Settings -->
+      <details class="subtle">
+        <summary>تنظیمات بیشتر (Warmup، تعداد ارسال، فاصله، JSON خام)</summary>
+        <div class="details-body">
+          <div class="field" style="margin-bottom: 10px;">
+            <label for="warmupUrlInput">آدرس پیش‌گرمایش (Warmup URL)</label>
+            <input id="warmupUrlInput" type="text" class="ltr" placeholder="https://mofidonline.com/apigateway/api/v1/Rlc/serverTime" />
+          </div>
+          <div class="grid-2" style="margin-bottom: 10px;">
+            <div class="field">
+              <label for="burstCountInput">تعداد ارسال متوالی</label>
+              <input id="burstCountInput" type="number" min="1" max="30" class="ltr" />
+            </div>
+            <div class="field">
+              <label for="warmupLeadInput">پیش‌گرمایش قبل از هدف (ثانیه)</label>
+              <input id="warmupLeadInput" type="number" step="0.5" min="0" max="600" class="ltr" />
+            </div>
+            <div class="field">
+              <label for="minGapInput">حداقل فاصله (ms)</label>
+              <input id="minGapInput" type="number" step="10" min="0" class="ltr" />
+            </div>
+            <div class="field">
+              <label for="maxGapInput">حداکثر فاصله (ms)</label>
+              <input id="maxGapInput" type="number" step="10" min="0" class="ltr" />
+            </div>
+            <div class="field">
+              <label for="backendSelect">کلاینت HTTP</label>
+              <select id="backendSelect" class="ltr">
+                <option value="curl_cffi">curl_cffi (Chrome)</option>
+                <option value="httpx">httpx (HTTP/2)</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="safetyBufferInput">حاشیه کالیبراسیون (ms)</label>
+              <input id="safetyBufferInput" type="number" step="1" class="ltr" />
+            </div>
+          </div>
+
+          <div class="field" style="margin-bottom: 10px;">
+            <label for="rawPayloadInput">بدنه خام JSON سفارش</label>
+            <textarea id="rawPayloadInput" class="mono" style="min-height: 90px;"></textarea>
+          </div>
+
+          <div class="row" style="justify-content: flex-end;">
+            <button class="btn" type="button" onclick="saveAdvancedAll()">ذخیره همه تنظیمات</button>
+          </div>
+        </div>
+      </details>
+    </section>
+
+    <!-- STEP 3: LAST EXECUTION RESULT (Shown automatically after a run) -->
+    <section id="resultCard" class="card hidden">
+      <div class="card-head">
+        <div class="step-label">
+          <span class="step-num">۳</span>
+          <span>نتیجه آخرین اجرا</span>
+        </div>
+        <span id="resultLogName" class="pill mono"></span>
+      </div>
+
+      <div id="resultCalBar" class="inline-info hidden">
+        <div id="resultCalText"></div>
+        <button id="applyInlineBtn" class="btn btn-green hidden" style="padding: 6px 12px; font-size: 12.5px;" type="button" onclick="applyRecommended(lastInlineTarget)">
+          اعمال برای فردا
+        </button>
+      </div>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>ارسال</th>
+              <th>خطا (ms)</th>
+              <th>پینگ (ms)</th>
+              <th>کد</th>
+              <th>پاسخ سرور</th>
+            </tr>
+          </thead>
+          <tbody id="resultTableBody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- COLLAPSIBLE LOG HISTORY & CALIBRATION -->
+    <section class="card" style="padding: 14px 20px;">
+      <details class="subtle" style="margin: 0; border: none; padding: 0;" ontoggle="if(this.open) loadLogs()">
+        <summary>تحلیل لاگ‌های قبلی و کالیبراسیون دقیق</summary>
+        <div class="details-body">
+          <div class="row" style="margin-bottom: 10px;">
+            <select id="logSelect" class="ltr" style="flex: 1;"></select>
+            <button class="btn" type="button" onclick="analyzeSelectedLog()">تحلیل لاگ</button>
+          </div>
+
+          <div id="calOutputBox" class="hidden">
+            <div class="inline-info">
+              <div id="calOutputText"></div>
+              <button id="applyCalBtn" class="btn btn-green hidden" style="padding: 6px 12px; font-size: 12.5px;" type="button" onclick="applyRecommended(lastCalTarget)">
+                اعمال ساعت پیشنهادی
+              </button>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>#</th>
+                    <th>ارسال</th>
+                    <th>پینگ</th>
+                    <th>کد</th>
+                    <th>وضعیت</th>
+                    <th>پاسخ</th>
+                  </tr>
+                </thead>
+                <tbody id="calTableBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </details>
+    </section>
+  </div>
+
+  <!-- Minimal Confirm Modal -->
+  <div id="confirmModal" class="modal-bg hidden">
+    <div class="modal">
+      <h3>تایید ارسال سفارش واقعی</h3>
+      <div id="confirmPreview" class="modal-box"></div>
+      <div class="row" style="justify-content: flex-end;">
+        <button class="btn btn-ghost" type="button" onclick="closeModal()">انصراف</button>
+        <button class="btn btn-green" type="button" onclick="confirmLiveRun()">تایید و آماده‌باش</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toasts" class="toasts"></div>
+
+  <script>
+    let state = null;
+    let clockOffsetMs = 0;
+    let payloadTypes = {};
+    let forceShowCurl = false;
+    let lastJobState = "idle";
+    let lastInlineTarget = null;
+    let lastCalTarget = null;
+
+    const LABELS = {
+      isin: "نماد (ISIN)",
+      inscode: "کد نماد",
+      symbolisin: "نماد (ISIN)",
+      price: "قیمت",
+      orderprice: "قیمت",
+      quantity: "تعداد",
+      ordercount: "تعداد",
+      side: "خرید / فروش",
+      orderside: "خرید / فروش",
+    };
+
+    // Theme
+    const savedTheme = localStorage.getItem("oms_theme") || "dark";
+    document.documentElement.setAttribute("data-theme", savedTheme);
+    document.getElementById("themeBtn").addEventListener("click", () => {
+      const next = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
+      document.documentElement.setAttribute("data-theme", next);
+      localStorage.setItem("oms_theme", next);
+    });
+
+    function toast(msg, kind = "ok") {
+      const el = document.createElement("div");
+      el.className = `toast ${kind}`;
+      el.textContent = msg;
+      document.getElementById("toasts").appendChild(el);
+      setTimeout(() => el.remove(), 3600);
+    }
+
+    function esc(s) {
+      return String(s ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    async function api(url, opts = {}) {
+      const r = await fetch(url, { headers: { "Content-Type": "application/json" }, ...opts });
+      const d = await r.json();
+      if (!r.ok || !d.ok) throw new Error(d.error || `خطا (${r.status})`);
+      return d;
+    }
+
+    function fmtClock(ms) {
+      const d = new Date(ms);
+      return `${String(d.getHours()).padStart(2,"0")}:${String(d.getMinutes()).padStart(2,"0")}:${String(d.getSeconds()).padStart(2,"0")}.${String(d.getMilliseconds()).padStart(3,"0")}`;
+    }
+
+    function fmtCountdown(sec) {
+      if (sec <= 0) return "00:00.000";
+      const m = Math.floor(sec / 60);
+      const s = Math.floor(sec % 60);
+      const ms = Math.floor((sec - Math.floor(sec)) * 1000);
+      if (m >= 60) {
+        const h = Math.floor(m / 60);
+        return `${String(h).padStart(2,"0")}:${String(m % 60).padStart(2,"0")}:${String(s).padStart(2,"0")}`;
+      }
+      return `${String(m).padStart(2,"0")}:${String(s).padStart(2,"0")}.${String(ms).padStart(3,"0")}`;
+    }
+
+    // Live clock & countdown
+    setInterval(() => {
+      const nowMs = Date.now() + clockOffsetMs;
+      document.getElementById("liveClock").textContent = fmtClock(nowMs);
+      const job = state?.job;
+      if (job && job.state === "running") {
+        const target = job.stage === "waiting_warmup" && job.warmup_epoch ? job.warmup_epoch : job.target_epoch;
+        if (target) {
+          document.getElementById("countdownDigits").textContent = fmtCountdown(target - nowMs / 1000);
+        }
+      }
+    }, 50);
+
+    function toggleCurlBox() {
+      forceShowCurl = !forceShowCurl;
+      renderConfig(state.config, state.is_placeholder);
+    }
+
+    function renderConfig(cfg, isPlaceholder) {
+      const req = cfg.request || {};
+      const warmup = cfg.warmup || {};
+      const timing = cfg.timing || {};
+      const burst = cfg.burst || {};
+      const client = cfg.client || {};
+      const cal = cfg.calibration || {};
+
+      // Step 1 visibility
+      const showCurl = isPlaceholder || forceShowCurl;
+      document.getElementById("curlBox").classList.toggle("hidden", !showCurl);
+      document.getElementById("orderReadyBox").classList.toggle("hidden", isPlaceholder);
+      document.getElementById("toggleCurlBtn").classList.toggle("hidden", isPlaceholder);
+      document.getElementById("toggleCurlBtn").textContent = forceShowCurl ? "بستن کادر cURL" : "تغییر cURL";
+
+      const pill = document.getElementById("orderStatusPill");
+      if (isPlaceholder) {
+        pill.className = "pill warn";
+        pill.textContent = "نیاز به ورود cURL";
+      } else {
+        pill.className = "pill ok";
+        pill.textContent = "متصل ✓";
+      }
+
+      // Host summary
+      try {
+        const u = new URL(req.order_url);
+        document.getElementById("orderHostText").textContent = u.host + u.pathname;
+      } catch {
+        document.getElementById("orderHostText").textContent = req.order_url || "";
+      }
+      const authParts = [];
+      if (req.has_authorization) authParts.push("توکن ✓");
+      if (req.has_cookie) authParts.push("کوکی ✓");
+      document.getElementById("authSummaryText").textContent = authParts.join(" · ") || "بدون توکن";
+
+      // Dynamic payload fields
+      const grid = document.getElementById("payloadFieldsGrid");
+      grid.innerHTML = "";
+      payloadTypes = {};
+      if (req.payload && typeof req.payload === "object" && !Array.isArray(req.payload)) {
+        for (const [k, v] of Object.entries(req.payload)) {
+          const isObj = v !== null && typeof v === "object";
+          payloadTypes[k] = isObj ? "json" : typeof v;
+          const label = LABELS[k.toLowerCase()] || k;
+          const div = document.createElement("div");
+          div.className = "field";
+          div.innerHTML = `
+            <label>${esc(label)}</label>
+            <input type="text" class="ltr payload-inp" data-key="${esc(k)}" value="${esc(isObj ? JSON.stringify(v) : v)}" />
+          `;
+          grid.appendChild(div);
+        }
+      }
+
+      // Inputs
+      document.getElementById("targetTimeInput").value = timing.target_time || "";
+      document.getElementById("quickWarmupInput").value = warmup.warmup_url || "";
+      document.getElementById("warmupUrlInput").value = warmup.warmup_url || "";
+      document.getElementById("warmupLeadInput").value = warmup.warmup_lead_sec ?? 15;
+      document.getElementById("burstCountInput").value = burst.burst_count ?? 4;
+      document.getElementById("minGapInput").value = burst.min_gap_ms ?? 360;
+      document.getElementById("maxGapInput").value = burst.max_gap_ms ?? 420;
+      document.getElementById("backendSelect").value = client.backend || "curl_cffi";
+      document.getElementById("safetyBufferInput").value = cal.safety_buffer_ms ?? 15;
+      document.getElementById("rawPayloadInput").value =
+        typeof req.payload === "string" ? req.payload : JSON.stringify(req.payload ?? {}, null, 2);
+    }
+
+    function readPayloadInputs() {
+      const out = {};
+      document.querySelectorAll(".payload-inp").forEach((el) => {
+        const k = el.dataset.key;
+        const t = payloadTypes[k];
+        const v = el.value;
+        if (t === "number") {
+          const n = Number(v);
+          out[k] = Number.isNaN(n) ? v : n;
+        } else if (t === "boolean") {
+          out[k] = v.toLowerCase() === "true" || v === "1";
+        } else if (t === "json") {
+          try { out[k] = JSON.parse(v); } catch { out[k] = v; }
+        } else {
+          out[k] = v;
+        }
+      });
+      return out;
+    }
+
+    function renderJob(job, isPlaceholder) {
+      const running = job.state === "running";
+      const dot = document.getElementById("statusDot");
+      dot.className = `dot ${running ? "run" : isPlaceholder ? "warn" : "ok"}`;
+
+      document.getElementById("idleRunView").classList.toggle("hidden", running);
+      document.getElementById("runningView").classList.toggle("hidden", !running);
+
+      if (running) {
+        document.getElementById("runningModeTag").textContent =
+          job.mode === "live" ? "آماده‌باش ارسال واقعی" : "تست آزمایشی (بی‌خطر)";
+        const stageMap = {
+          starting: "شروع پروسه...",
+          mock_started: `سرور آزمایشی آماده شد (${job.mock_open_time || ""})`,
+          syncing_ntp: "در حال همگام‌سازی ساعت NTP...",
+          synced: `ساعت همگام شد · هدف: ${job.target_time || ""}`,
+          waiting_warmup: `تا پیش‌گرمایش اتصال (${job.warmup_time || ""})`,
+          warmup_done: "اتصال گرم شد · آماده برای شلیک",
+          armed: `آماده‌باش نهایی تا ${job.target_time || ""}`,
+        };
+        document.getElementById("countdownStageText").textContent = stageMap[job.stage] || "در حال اجرا...";
+      }
+
+      // Result Card
+      const card = document.getElementById("resultCard");
+      if (job.report && job.report.records && job.report.records.length > 0) {
+        card.classList.remove("hidden");
+        document.getElementById("resultLogName").textContent = job.report.log_file || "";
+        document.getElementById("resultTableBody").innerHTML = job.report.records.map((r) => {
+          const t = (r.actual_sent_ntp_time || "").split("T")[1] || "";
+          const cls = r.status_code >= 200 && r.status_code < 300 ? "ok" : r.status_code === 429 ? "err" : "warn";
+          return `
+            <tr>
+              <td class="mono">${r.request_index}</td>
+              <td class="mono">${esc(t)}</td>
+              <td class="mono">${r.timing_error_ms >= 0 ? "+" : ""}${Number(r.timing_error_ms).toFixed(2)}</td>
+              <td class="mono">${Number(r.rtt_ms).toFixed(1)}</td>
+              <td><span class="pill ${cls} mono">${r.status_code}</span></td>
+              <td class="clip" title="${esc(r.response_body)}">${esc(r.response_body)}</td>
+            </tr>`;
+        }).join("");
+
+        const calBar = document.getElementById("resultCalBar");
+        if (job.calibration) {
+          calBar.classList.remove("hidden");
+          const c = job.calibration;
+          lastInlineTarget = c.recommended_target_ms;
+          let txt = `میانگین پینگ: <strong class="mono">${c.avg_rtt_ms} ms</strong>`;
+          if (c.recommended_target_ms) {
+            txt += ` · ساعت پیشنهادی: <strong class="mono">${esc(c.recommended_target_ms)}</strong>`;
+          }
+          document.getElementById("resultCalText").innerHTML = txt;
+          document.getElementById("applyInlineBtn").classList.toggle("hidden", !(job.mode === "live" && c.recommended_target_ms));
+        } else {
+          calBar.classList.add("hidden");
+        }
+      }
+
+      if (lastJobState === "running" && job.state === "completed") {
+        toast("اجرا با موفقیت انجام شد.", "ok");
+      } else if (lastJobState === "running" && job.state === "error") {
+        toast(job.error || "خطا در اجرا", "err");
+      }
+      lastJobState = job.state;
+    }
+
+    async function refresh(syncInputs = false) {
+      try {
+        const d = await api("/api/state");
+        const first = state === null;
+        state = d;
+        clockOffsetMs = (d.server_time_epoch + (d.ntp_offset_sec || 0)) * 1000 - Date.now();
+        if (first || syncInputs) renderConfig(d.config, d.is_placeholder);
+        renderJob(d.job, d.is_placeholder);
+      } catch (e) {
+        console.error(e);
+      }
+    }
+
+    async function importCurl() {
+      const raw_curl = document.getElementById("curlInput").value.trim();
+      const warmup_url = document.getElementById("quickWarmupInput").value.trim();
+      if (!raw_curl) return toast("ابتدا متن cURL را Paste کنید.", "warn");
+      const btn = document.getElementById("importCurlBtn");
+      btn.disabled = true;
+      try {
+        await api("/api/import-curl", {
+          method: "POST",
+          body: JSON.stringify({ raw_curl, warmup_url: warmup_url || null }),
+        });
+        document.getElementById("curlInput").value = "";
+        forceShowCurl = false;
+        toast("اطلاعات سفارش با موفقیت ثبت شد.", "ok");
+        await refresh(true);
+      } catch (e) {
+        toast(e.message, "err");
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    async function saveOrderFields() {
+      try {
+        await api("/api/config", {
+          method: "POST",
+          body: JSON.stringify({ request: { payload: readPayloadInputs() } }),
+        });
+        toast("مشخصات سفارش ذخیره شد.", "ok");
+        await refresh(true);
+      } catch (e) {
+        toast(e.message, "err");
+      }
+    }
+
+    async function saveTimingSettings() {
+      try {
+        await api("/api/config", {
+          method: "POST",
+          body: JSON.stringify({
+            timing: { target_time: document.getElementById("targetTimeInput").value.trim() },
+          }),
+        });
+        toast("ساعت هدف ذخیره شد.", "ok");
+        await refresh(true);
+      } catch (e) {
+        toast(e.message, "err");
+      }
+    }
+
+    async function saveAdvancedAll() {
+      try {
+        let payloadVal;
+        const raw = document.getElementById("rawPayloadInput").value.trim();
+        try { payloadVal = raw ? JSON.parse(raw) : {}; } catch { payloadVal = raw; }
+
+        await api("/api/config", {
+          method: "POST",
+          body: JSON.stringify({
+            request: { payload: payloadVal },
+            warmup: {
+              warmup_url: document.getElementById("warmupUrlInput").value.trim(),
+              warmup_lead_sec: Number(document.getElementById("warmupLeadInput").value),
+            },
+            timing: { target_time: document.getElementById("targetTimeInput").value.trim() },
+            burst: {
+              burst_count: Number(document.getElementById("burstCountInput").value),
+              min_gap_ms: Number(document.getElementById("minGapInput").value),
+              max_gap_ms: Number(document.getElementById("maxGapInput").value),
+            },
+            client: { backend: document.getElementById("backendSelect").value },
+            calibration: { safety_buffer_ms: Number(document.getElementById("safetyBufferInput").value) },
+          }),
+        });
+        toast("همه تنظیمات ذخیره شد.", "ok");
+        await refresh(true);
+      } catch (e) {
+        toast(e.message, "err");
+      }
+    }
+
+    async function runBenchmark() {
+      const btn = document.getElementById("pingBtn");
+      btn.disabled = true;
+      btn.textContent = "در حال تست...";
+      try {
+        const res = await api("/api/benchmark", { method: "POST", body: "{}" });
+        const bar = document.getElementById("pingSummaryBar");
+        bar.classList.remove("hidden");
+        const off = res.ntp.median_offset_ms;
+        const rttTxt = res.rtt
+          ? `پینگ کارگزاری: <strong class="mono">${res.rtt.avg_ms} ms</strong> (یک‌طرفه ${res.rtt.one_way_ms} ms)`
+          : esc(res.rtt_error || "پینگ در دسترس نیست");
+        bar.innerHTML = `<span>اختلاف NTP: <strong class="mono">${off >= 0 ? "+" : ""}${off} ms</strong></span><span>${rttTxt}</span>`;
+        await refresh(false);
+      } catch (e) {
+        toast(e.message, "err");
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "تست ساعت و پینگ";
+      }
+    }
+
+    async function startMockRun() {
+      try {
+        await api("/api/run/mock", { method: "POST", body: JSON.stringify({ open_in_sec: 5.0 }) });
+        toast("تست آزمایشی ۵ ثانیه‌ای شروع شد.", "ok");
+        await refresh(false);
+      } catch (e) {
+        toast(e.message, "err");
+      }
+    }
+
+    async function openLiveConfirm() {
+      if (!state) return;
+      if (state.is_placeholder) {
+        toast("ابتدا در بخش ۱ دستور cURL کارگزاری را وارد کنید.", "warn");
+        return;
+      }
+      // Save current target_time before confirming
+      const uiTarget = document.getElementById("targetTimeInput").value.trim();
+      if (uiTarget && uiTarget !== state.config.timing.target_time) {
+        try {
+          await api("/api/config", { method: "POST", body: JSON.stringify({ timing: { target_time: uiTarget } }) });
+          await refresh(true);
+        } catch (e) {
+          return toast(e.message, "err");
+        }
+      }
+      const c = state.config;
+      document.getElementById("confirmPreview").innerHTML = `
+        <div><strong>ساعت هدف:</strong> <span class="mono">${esc(c.timing.target_time)}</span></div>
+        <div><strong>ارسال:</strong> ${c.burst.burst_count} درخواست (${c.burst.min_gap_ms} تا ${c.burst.max_gap_ms} ms)</div>
+        <div style="margin-top: 6px;"><strong>آدرس:</strong> <span class="mono">${esc(c.request.order_url)}</span></div>
+        <pre class="mono" style="margin: 8px 0 0; white-space: pre-wrap;">${esc(JSON.stringify(c.request.payload, null, 2))}</pre>
+      `;
+      document.getElementById("confirmModal").classList.remove("hidden");
+    }
+
+    function closeModal() {
+      document.getElementById("confirmModal").classList.add("hidden");
+    }
+
+    async function confirmLiveRun() {
+      closeModal();
+      try {
+        await api("/api/run/live", { method: "POST", body: "{}" });
+        toast("سفارش در حالت آماده‌باش قرار گرفت.", "ok");
+        await refresh(false);
+      } catch (e) {
+        toast(e.message, "err");
+      }
+    }
+
+    async function cancelJob() {
+      try {
+        await api("/api/run/cancel", { method: "POST", body: "{}" });
+        toast("اجرا لغو شد.", "warn");
+        await refresh(false);
+      } catch (e) {
+        toast(e.message, "err");
+      }
+    }
+
+    async function loadLogs() {
+      try {
+        const res = await api("/api/logs");
+        const sel = document.getElementById("logSelect");
+        sel.innerHTML = res.logs.length
+          ? res.logs.map((l) => `<option value="${esc(l.name)}">${esc(l.name)} (${l.modified_iso})</option>`).join("")
+          : `<option value="">لاگی یافت نشد</option>`;
+      } catch (e) {
+        toast(e.message, "err");
+      }
+    }
+
+    async function analyzeSelectedLog() {
+      const log_file = document.getElementById("logSelect").value;
+      if (!log_file) return;
+      try {
+        const res = await api("/api/calibrate", { method: "POST", body: JSON.stringify({ log_file }) });
+        const c = res.calibration;
+        lastCalTarget = c.recommended_target_ms;
+        document.getElementById("calOutputBox").classList.remove("hidden");
+        document.getElementById("calOutputText").innerHTML =
+          `میانگین پینگ: <strong class="mono">${c.avg_rtt_ms} ms</strong>` +
+          (c.oms_clock_offset_ms !== null ? ` · اختلاف OMS: <strong class="mono">${c.oms_clock_offset_ms > 0 ? "+" : ""}${c.oms_clock_offset_ms} ms</strong>` : "") +
+          (c.recommended_target_ms ? ` · هدف پیشنهادی: <strong class="mono">${esc(c.recommended_target_ms)}</strong>` : "");
+        document.getElementById("applyCalBtn").classList.toggle("hidden", !c.recommended_target_ms);
+
+        const clsMap = { accepted: ["ok", "پذیرفته"], too_early: ["warn", "زود"], rate_limited: ["err", "محدودیت"], other: ["", "سایر"] };
+        document.getElementById("calTableBody").innerHTML = c.entries.map((e) => {
+          const [p, t] = clsMap[e.classification] || ["", e.classification];
+          return `
+            <tr>
+              <td class="mono">${e.request_index}</td>
+              <td class="mono">${esc(e.sent_hms)}</td>
+              <td class="mono">${e.rtt_ms}</td>
+              <td class="mono">${e.status_code}</td>
+              <td><span class="pill ${p}">${t}</span></td>
+              <td class="clip" title="${esc(e.response_body)}">${esc(e.response_body)}</td>
+            </tr>`;
+        }).join("");
+      } catch (e) {
+        toast(e.message, "err");
+      }
+    }
+
+    async function applyRecommended(target) {
+      if (!target) return;
+      try {
+        await api("/api/calibrate/apply", { method: "POST", body: JSON.stringify({ target_time: target }) });
+        toast(`ساعت هدف جدید (${target}) اعمال شد.`, "ok");
+        await refresh(true);
+      } catch (e) {
+        toast(e.message, "err");
+      }
+    }
+
+    refresh(true);
+    setInterval(() => {
+      if (state?.job?.state === "running" || document.visibilityState === "visible") {
+        refresh(false);
+      }
+    }, 600);
+  </script>
+</body>
+</html>

@@ -1,0 +1,16 @@
+# Secrets and runtime configuration
+config.json
+
+# Execution logs
+logs/
+
+# Python virtual environments
+.venv/
+venv/
+
+# Python caches
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
