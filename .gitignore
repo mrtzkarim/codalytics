@@ -23,9 +23,6 @@ prev_top_snapshot.json
 # Secrets & local configs
 .env
 .env.*
-oms_scheduler/config.json
-oms_scheduler/logs/
-oms_scheduler/Vazirmatn.zip
 
 # OS & IDE files
 .DS_Store
