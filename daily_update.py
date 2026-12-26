@@ -824,15 +824,16 @@ def fetch_all_recent_codal(from_date: str, to_date: str) -> list:
         time.sleep(1.5)
     except Exception: pass
     items = []
-    for page in range(1, 12):
+    for page in range(1, 31):
         params = {"Audited": "true", "AuditorRef": "-1", "Category": "-1", "Childs": "false", "CompanyState": "-1", "CompanyType": "-1", "Consolidatable": "true", "FromDate": from_date, "ToDate": to_date, "IsNotAudited": "false", "Length": "-1", "LetterType": "-1", "Mains": "true", "NotAudited": "true", "NotConsolidatable": "true", "PageNumber": str(page), "Publisher": "false", "TracingNo": "-1", "search": "true"}
-        for attempt in range(1, 3):
+        for attempt in range(1, 4):
             try:
                 resp = session.get("https://search.codal.ir/api/search/v2/q", params=params, timeout=(20, 35))
                 if resp.status_code == 429:
-                    if attempt == 1:
-                        print("محدودیت موقت کدال (429) — مکث ۱۵ ثانیه‌ای...")
-                        time.sleep(15)
+                    if attempt < 3:
+                        wait_s = 15 * attempt
+                        print(f"محدودیت موقت کدال (429) — مکث {wait_s} ثانیه‌ای...")
+                        time.sleep(wait_s)
                         continue
                     print("سرور کدال محدودیت نرخ دارد؛ اسکریپت با داده‌های موجود ادامه می‌دهد.")
                     return items
@@ -956,12 +957,19 @@ def _fetch_one_codal_missing(sym: str, need_i: bool, need_m: bool, is_inv: bool,
 
     def _query_and_download(letter_type: int, is_monthly: bool):
         try:
-            r = s_loc.get(
-                "https://search.codal.ir/api/search/v2/q",
-                params={"Symbol": sym, "LetterType": letter_type, "Mains": "true", "PageNumber": 1, "Audited": "true", "NotAudited": "true"},
-                timeout=(10, 20),
-            )
-            if r.status_code != 200:
+            r = None
+            for attempt in range(3):
+                time.sleep(random.uniform(0.6, 1.1))
+                r = s_loc.get(
+                    "https://search.codal.ir/api/search/v2/q",
+                    params={"Symbol": sym, "LetterType": letter_type, "Mains": "true", "PageNumber": 1, "Audited": "true", "NotAudited": "true"},
+                    timeout=(12, 25),
+                )
+                if r.status_code == 429:
+                    time.sleep(10 * (attempt + 1))
+                    continue
+                break
+            if r is None or r.status_code != 200:
                 return
             letters = r.json().get("Letters", [])
             if is_monthly:
@@ -1018,7 +1026,7 @@ def _load_local_codal_links() -> tuple[dict, dict]:
             pass
     return links_m, links_i
 
-def fetch_missing_codal_reports(df_all: pd.DataFrame) -> pd.DataFrame:
+def fetch_missing_codal_reports(df_all: pd.DataFrame, refresh_all: bool = False) -> pd.DataFrame:
     is_base = np.where(df_all["کد_بازار"].notna(), ~df_all["کد_بازار"].isin([1.0, 2.0]), df_all["نماد"].isin(BASE_MARKET_SYMBOLS))
     inds = df_all.apply(classify_industry, axis=1)
     links_m, links_i = _load_local_codal_links()
@@ -1026,20 +1034,26 @@ def fetch_missing_codal_reports(df_all: pd.DataFrame) -> pd.DataFrame:
     for idx, r in df_all[~is_base].iterrows():
         sym = norm(r["نماد"])
         ind = inds.loc[idx]
-        need_i = pd.isna(r.get("سود_خالص_دوره")) or pd.isna(r.get("حقوق_مالکانه"))
-        need_m = (ind == "سرمایه‌گذاری" and pd.isna(r.get("ارزش_بازار_پرتفوی"))) or (
-            ind not in {"سرمایه‌گذاری", "بانکی", "بیمه و لیزینگ"} and pd.isna(r.get("فروش_تجمعی_1405"))
-        )
+        if refresh_all:
+            need_i = True
+            need_m = ind not in {"بانکی", "بیمه و لیزینگ"}
+        else:
+            need_i = pd.isna(r.get("سود_خالص_دوره")) or pd.isna(r.get("حقوق_مالکانه"))
+            need_m = (ind == "سرمایه‌گذاری" and pd.isna(r.get("ارزش_بازار_پرتفوی"))) or (
+                ind not in {"سرمایه‌گذاری", "بانکی", "بیمه و لیزینگ"} and pd.isna(r.get("فروش_تجمعی_1405"))
+            )
         if need_i or need_m:
             tasks.append((idx, sym, need_i, need_m, ind == "سرمایه‌گذاری", links_i.get(sym), links_m.get(sym)))
     if not tasks:
         return df_all
-    print(f"دریافت خودکار گزارش‌های کدال برای {len(tasks)} نماد دارای اطلاعات ناقص...")
-    filled = 0
-    with ThreadPoolExecutor(max_workers=4) as ex:
+    mode_lbl = "بازخوانی کامل آخرین گزارش‌ها" if refresh_all else "نمادهای دارای اطلاعات ناقص"
+    print(f"دریافت خودکار گزارش‌های کدال برای {len(tasks)} نماد ({mode_lbl})...")
+    filled, done_cnt = 0, 0
+    with ThreadPoolExecutor(max_workers=2) as ex:
         fut_map = {ex.submit(_fetch_one_codal_missing, sym, ni, nm, inv, di, dm): (idx, sym) for idx, sym, ni, nm, inv, di, dm in tasks}
         for fut in as_completed(fut_map):
             idx, sym = fut_map[fut]
+            done_cnt += 1
             try:
                 res = fut.result()
                 if res["updates"]:
@@ -1047,8 +1061,11 @@ def fetch_missing_codal_reports(df_all: pd.DataFrame) -> pd.DataFrame:
                         df_all.at[idx, k] = v
                     filled += 1
             except Exception:
-                continue
-    print(f"تکمیل اطلاعات کدال برای {filled} نماد از {len(tasks)} نماد ناقص انجام شد.")
+                pass
+            if done_cnt % 25 == 0 or done_cnt == len(tasks):
+                df_all.to_csv(MASTER_LATEST, index=False, encoding="utf-8-sig")
+                print(f"  پیشرفت کدال: {done_cnt}/{len(tasks)} بررسی شد | {filled} نماد تکمیل و ذخیره شد.")
+    print(f"تکمیل اطلاعات کدال برای {filled} نماد از {len(tasks)} نماد انجام شد.")
     return df_all
 
 def send_to_telegram(file_path: str, caption: str):
@@ -2508,7 +2525,7 @@ def export_top30_ranking(df_all: pd.DataFrame, updated_syms: list, df_tape: pd.D
 # ==============================================================================
 # اجرای چرخه اصلی به‌روزرسانی روزانه
 # ==============================================================================
-def run_daily_update(offline: bool = False, reparse: bool = False):
+def run_daily_update(offline: bool = False, reparse: bool = False, days_back: int = 7, refresh_all: bool = False):
     source_csv = None
     if os.path.exists(MASTER_LATEST):
         source_csv = MASTER_LATEST
@@ -2589,14 +2606,14 @@ def run_daily_update(offline: bool = False, reparse: bool = False):
                 df_master["کد_گروه_بورس"] = df_master["کد_گروه_بورس_جدید"].fillna(df_master["کد_گروه_بورس"])
             df_master = df_master.drop(columns=[c for c in ["نام_جدید", "قیمت_پایانی_جدید", "ارزش_معاملات_جدید", "EPS_تابلو_جدید", "کد_بازار_جدید", "تعداد_سهام_تابلو_جدید", "کد_گروه_بورس_جدید"] if c in df_master.columns])
 
-        df_master = fetch_missing_codal_reports(df_master)
+        df_master = fetch_missing_codal_reports(df_master, refresh_all=refresh_all)
 
         if df_master.empty:
             print("❌ خطا: بانک داده خالی است و اتصال به TSETMC برقرار نشد. برای جلوگیری از پاک شدن Top30_Forward_Latest.xlsx عملیات متوقف شد.")
             print("💡 راهکار: اتصال اینترنت/VPN (دسترسی به cdn.tsetmc.com) را بررسی کنید یا فایل Codal_Parsed_Numbers_Latest.csv را در پوشه پروژه قرار دهید.")
             return
 
-        from_d, to_d = get_date_window(days_back=2)
+        from_d, to_d = get_date_window(days_back=days_back)
         print(f"بررسی اطلاعیه‌های جدید کدال از {from_d} تا {to_d}...")
         recent_letters = fetch_all_recent_codal(from_d, to_d)
 
@@ -2655,5 +2672,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="به‌روزرسانی روزانه داده‌های کدال و ساخت فایل اکسل رتبه‌بندی")
     parser.add_argument("--offline", action="store_true", help="اجرای آفلاین بدون درخواست شبکه")
     parser.add_argument("--reparse", action="store_true", help="بازخوانی کامل فایل‌های کش html در excel_cache")
+    parser.add_argument("--days", type=int, default=7, help="تعداد روزهای اخیر کدال برای بررسی اطلاعیه‌های جدید (پیش‌فرض: 7)")
+    parser.add_argument("--refresh-all", action="store_true", help="بازخوانی آخرین گزارش میاندوره‌ای و ماهانه کدال برای کل نمادها")
     args = parser.parse_args()
-    run_daily_update(offline=args.offline, reparse=args.reparse)
+    run_daily_update(offline=args.offline, reparse=args.reparse, days_back=args.days, refresh_all=args.refresh_all)
