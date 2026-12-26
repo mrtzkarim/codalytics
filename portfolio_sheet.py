@@ -908,13 +908,21 @@ def update_excel_with_portfolio(
 
 def main():
     parser = argparse.ArgumentParser(description="افزودن شیت پورتفوی من با پارامترهای بنیادی در کنار بانک کامل کل بازار")
-    parser.add_argument("--workbook", "-w", required=True, help="مسیر فایل Top30_Forward_Latest.xlsx")
-    parser.add_argument("--portfolio", "-p", required=True, help="مسیر فایل پورتفوی (CSV یا XLSX)")
+    parser.add_argument("--workbook", "-w", default="Top30_Forward_Latest.xlsx", help="مسیر فایل اکسل (پیش‌فرض: Top30_Forward_Latest.xlsx)")
+    parser.add_argument("--portfolio", "-p", default=None, help="مسیر فایل پورتفوی CSV یا XLSX (در صورت خالی بودن به‌صورت خودکار جستجو می‌شود)")
     parser.add_argument("--output", "-o", default=None, help="مسیر خروجی (در صورت خالی بودن روی فایل ورودی ذخیره می‌شود)")
     parser.add_argument("--date", default="", help="تاریخ شمسی اختیاری برای تیتر")
     args = parser.parse_args()
 
-    out_path, stats = update_excel_with_portfolio(args.workbook, args.portfolio, args.output, jalali_today=args.date)
+    portfolio_path = args.portfolio
+    if not portfolio_path:
+        found = find_default_portfolio_file()
+        if not found:
+            parser.error("فایل پورتفوی یافت نشد. لطفاً مسیر آن را با --portfolio/-p مشخص کنید یا یکی از فایل‌های پیش‌فرض (مانند portfo-report (1).csv) را در پوشه جاری قرار دهید.")
+        portfolio_path = str(found)
+        print(f"فایل پورتفوی به‌صورت خودکار شناسایی شد: {portfolio_path}")
+
+    out_path, stats = update_excel_with_portfolio(args.workbook, portfolio_path, args.output, jalali_today=args.date)
     print(f"شیت «{SHEET_NAME}» با موفقیت در فایل ذخیره شد: {out_path}")
     print(f"کل ردیف‌ها: {stats['total_rows']} | تولیدی/بانکی: {stats['ops_count']} ({stats['ops_weight_pct']}%) | هلدینگ: {stats['inv_count']} ({stats['inv_weight_pct']}%) | سایر/تبعی: {stats['other_count']}")
     print(f"ارزش کل: {stats['total_value_rial']/1e7:,.2f} میلیون تومان | سود نقدی تخمینی: {stats['est_div_mtoman']:,.2f} میلیون تومان")

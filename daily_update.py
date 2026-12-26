@@ -2492,8 +2492,39 @@ def export_top30_ranking(df_all: pd.DataFrame, updated_syms: list, df_tape: pd.D
 # اجرای چرخه اصلی به‌روزرسانی روزانه
 # ==============================================================================
 def run_daily_update(offline: bool = False, reparse: bool = False):
-    source_csv = MASTER_LATEST if os.path.exists(MASTER_LATEST) else INITIAL_MASTER
-    df_master = pd.read_csv(source_csv)
+    source_csv = None
+    if os.path.exists(MASTER_LATEST):
+        source_csv = MASTER_LATEST
+    elif os.path.exists(INITIAL_MASTER):
+        source_csv = INITIAL_MASTER
+    else:
+        csv_cands = sorted(glob.glob("Codal_Parsed_Numbers_*.csv"), key=os.path.getmtime, reverse=True)
+        if csv_cands:
+            source_csv = csv_cands[0]
+
+    base_cols = [
+        "نماد", "نام", "قیمت_پایانی_0908", "ارزش_معاملات",
+        "عنوان_ماهانه", "عنوان_صورت_مالی", "طول_دوره_ماه",
+        "فروش_آبان_1405", "فروش_تجمعی_1405", "فروش_تجمعی_پارسال",
+        "درآمد_عملیاتی_دوره", "درآمد_عملیاتی_پارسال",
+        "سود_عملیاتی_دوره", "سود_عملیاتی_پارسال",
+        "سود_خالص_دوره", "سود_خالص_پارسال",
+        "سرمایه_میلیون_ریال", "EPS_دوره_گزارش",
+    ]
+    if source_csv:
+        df_master = pd.read_csv(source_csv)
+    else:
+        if offline:
+            raise FileNotFoundError(
+                f"هیچ فایل پایه ({MASTER_LATEST} یا {INITIAL_MASTER}) برای اجرای آفلاین یافت نشد. "
+                "ابتدا اسکریپت را بدون --offline اجرا کنید یا فایل Codal_Parsed_Numbers_Latest.csv را در پوشه پروژه قرار دهید."
+            )
+        print(f"⚠️ فایل پایه ({MASTER_LATEST} / {INITIAL_MASTER}) یافت نشد؛ ساخت خودکار بانک داده از TSETMC و کدال آغاز می‌شود...")
+        df_master = pd.DataFrame(columns=base_cols)
+
+    for col in base_cols:
+        if col not in df_master.columns:
+            df_master[col] = np.nan
     df_master["نماد"] = df_master["نماد"].apply(norm)
 
     for col in [
