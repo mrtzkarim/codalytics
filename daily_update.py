@@ -2574,6 +2574,11 @@ def run_daily_update(offline: bool = False, reparse: bool = False):
 
         df_master = fetch_missing_codal_reports(df_master)
 
+        if df_master.empty:
+            print("❌ خطا: بانک داده خالی است و اتصال به TSETMC برقرار نشد. برای جلوگیری از پاک شدن Top30_Forward_Latest.xlsx عملیات متوقف شد.")
+            print("💡 راهکار: اتصال اینترنت/VPN (دسترسی به cdn.tsetmc.com) را بررسی کنید یا فایل Codal_Parsed_Numbers_Latest.csv را در پوشه پروژه قرار دهید.")
+            return
+
         from_d, to_d = get_date_window(days_back=2)
         print(f"بررسی اطلاعیه‌های جدید کدال از {from_d} تا {to_d}...")
         recent_letters = fetch_all_recent_codal(from_d, to_d)
