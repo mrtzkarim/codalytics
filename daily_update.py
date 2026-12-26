@@ -2525,7 +2525,7 @@ def export_top30_ranking(df_all: pd.DataFrame, updated_syms: list, df_tape: pd.D
 # ==============================================================================
 # اجرای چرخه اصلی به‌روزرسانی روزانه
 # ==============================================================================
-def run_daily_update(offline: bool = False, reparse: bool = False, days_back: int = 7, refresh_all: bool = False):
+def run_daily_update(offline: bool = False, reparse: bool = False, days_back: int = 7, refresh_all: bool = False, only_new: bool = False):
     source_csv = None
     if os.path.exists(MASTER_LATEST):
         source_csv = MASTER_LATEST
@@ -2606,7 +2606,10 @@ def run_daily_update(offline: bool = False, reparse: bool = False, days_back: in
                 df_master["کد_گروه_بورس"] = df_master["کد_گروه_بورس_جدید"].fillna(df_master["کد_گروه_بورس"])
             df_master = df_master.drop(columns=[c for c in ["نام_جدید", "قیمت_پایانی_جدید", "ارزش_معاملات_جدید", "EPS_تابلو_جدید", "کد_بازار_جدید", "تعداد_سهام_تابلو_جدید", "کد_گروه_بورس_جدید"] if c in df_master.columns])
 
-        df_master = fetch_missing_codal_reports(df_master, refresh_all=refresh_all)
+        if not only_new:
+            df_master = fetch_missing_codal_reports(df_master, refresh_all=refresh_all)
+        else:
+            print("حالت --only-new فعال است؛ دریافت گزارش‌های قدیمی/ناقص رد شد و فقط اطلاعیه‌های جدید کدال بررسی می‌شوند.")
 
         if df_master.empty:
             print("❌ خطا: بانک داده خالی است و اتصال به TSETMC برقرار نشد. برای جلوگیری از پاک شدن Top30_Forward_Latest.xlsx عملیات متوقف شد.")
@@ -2674,5 +2677,6 @@ if __name__ == "__main__":
     parser.add_argument("--reparse", action="store_true", help="بازخوانی کامل فایل‌های کش html در excel_cache")
     parser.add_argument("--days", type=int, default=7, help="تعداد روزهای اخیر کدال برای بررسی اطلاعیه‌های جدید (پیش‌فرض: 7)")
     parser.add_argument("--refresh-all", action="store_true", help="بازخوانی آخرین گزارش میاندوره‌ای و ماهانه کدال برای کل نمادها")
+    parser.add_argument("--only-new", action="store_true", help="فقط بررسی اطلاعیه‌های جدید کدال بدون دریافت مجدد نمادهای ناقص/قدیمی")
     args = parser.parse_args()
-    run_daily_update(offline=args.offline, reparse=args.reparse, days_back=args.days, refresh_all=args.refresh_all)
+    run_daily_update(offline=args.offline, reparse=args.reparse, days_back=args.days, refresh_all=args.refresh_all, only_new=args.only_new)
