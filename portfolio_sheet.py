@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import argparse
+import glob
 import math
 import os
 import re
@@ -22,6 +23,7 @@ from typing import Any
 import numpy as np
 import openpyxl
 import pandas as pd
+import requests
 from openpyxl.formatting.rule import CellIsRule, FormulaRule
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
@@ -29,6 +31,17 @@ from openpyxl.utils import get_column_letter
 SHEET_NAME = "پورتفوی من"
 OPS_SHEET_NAME = "بانک کامل کل بازار"
 INV_SHEET_NAME = "سرمایه‌گذاری‌ها (مبنای P_NAV)"
+
+COST_PRICE_COL_CANDIDATES = (
+    "قیمت تمام شده خرید",
+    "قیمت تمام شده",
+    "میانگین قیمت خرید",
+    "بهای تمام شده",
+    "قیمت خرید",
+    "میانگین خرید",
+    "avg_buy_price",
+    "cost_price",
+)
 
 DEFAULT_PORTFOLIO_CANDIDATES = (
     "portfo-report (1).csv",
@@ -224,9 +237,177 @@ def load_portfolio_dataframe(portfolio_path: str | Path) -> pd.DataFrame:
     df["_val"] = df["ارزش ریالی"].apply(parse_number).fillna(0.0) if "ارزش ریالی" in df.columns else 0.0
     df["_pct"] = df["درصد از کل"].apply(parse_number).fillna(0.0) if "درصد از کل" in df.columns else 0.0
 
+    cost_col = next((c for c in COST_PRICE_COL_CANDIDATES if c in df.columns), None)
+    df["_cost"] = df[cost_col].apply(parse_number) if cost_col else None
+
     # مرتب‌سازی نزولی بر اساس ارزش ریالی
     df = df.sort_values(by=["_val", "_qty"], ascending=[False, False]).reset_index(drop=True)
     return df
+
+
+def _read_existing_cost_prices(
+    wb: openpyxl.Workbook,
+    existing_workbook_path: str | Path | None = None,
+) -> dict[str, float]:
+    """خواندن قیمت‌های تمام شده خرید واردشده قبلی در شیت پورتفوی من برای حفظ هنگام بازسازی فایل."""
+    ws = None
+    ext_wb = None
+    try:
+        if SHEET_NAME in wb.sheetnames:
+            ws = wb[SHEET_NAME]
+        elif existing_workbook_path is not None and Path(existing_workbook_path).exists():
+            ext_wb = openpyxl.load_workbook(existing_workbook_path, read_only=True, data_only=True)
+            if SHEET_NAME in ext_wb.sheetnames:
+                ws = ext_wb[SHEET_NAME]
+        if ws is None:
+            return {}
+
+        header_row = None
+        col_map: dict[str, int] = {}
+        for r in range(1, min(15, ws.max_row + 1)):
+            row_vals = [str(ws.cell(r, c).value or "").strip() for c in range(1, ws.max_column + 1)]
+            if "نماد پورتفوی" in row_vals:
+                header_row = r
+                for ci, val in enumerate(row_vals, 1):
+                    if val:
+                        col_map[val] = ci
+                break
+        if header_row is None:
+            return {}
+
+        cost_ci = next((col_map[c] for c in COST_PRICE_COL_CANDIDATES if c in col_map), None)
+        if cost_ci is None:
+            return {}
+
+        raw_sym_ci = col_map.get("نماد پورتفوی")
+        base_sym_ci = col_map.get("نماد پایه")
+        saved: dict[str, float] = {}
+        for r in range(header_row + 1, ws.max_row + 1):
+            raw_v = ws.cell(r, raw_sym_ci).value if raw_sym_ci else None
+            if raw_v is None:
+                continue
+            raw_s = str(raw_v).strip()
+            if not raw_s or "جمع" in raw_s:
+                continue
+            cost_v = parse_number(ws.cell(r, cost_ci).value)
+            if cost_v is None or cost_v <= 0:
+                continue
+            ns_raw = normalize_symbol(raw_s)
+            if ns_raw:
+                saved[ns_raw] = cost_v
+            if base_sym_ci:
+                base_s = extract_symbol_from_cell(ws.cell(r, base_sym_ci).value)
+                ns_base = normalize_symbol(base_s)
+                if ns_base and ns_base not in saved:
+                    saved[ns_base] = cost_v
+        return saved
+    except Exception:
+        return {}
+    finally:
+        if ext_wb is not None:
+            try:
+                ext_wb.close()
+            except Exception:
+                pass
+
+
+def fetch_today_close_pct_map(
+    search_dirs: list[Path] | None = None,
+    allow_network: bool = True,
+) -> dict[str, float]:
+    """دریافت درصد تغییر قیمت پایانی امروز نمادها (ابتدا از TSETMC و سپس فایل‌های کش محلی)."""
+    pct_map: dict[str, float] = {}
+    if allow_network:
+        tse_h = {
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+            "Accept": "application/json, text/plain, */*",
+            "Accept-Encoding": "gzip, deflate",
+            "Referer": "https://www.tsetmc.com/",
+            "Origin": "https://www.tsetmc.com",
+        }
+        for trust_env in (False, True):
+            s = requests.Session()
+            s.trust_env = trust_env
+            try:
+                r1 = s.get(
+                    "https://cdn.tsetmc.com/api/ClosingPrice/GetMarketWatch"
+                    "?market=0&paperTypes%5B0%5D=1&paperTypes%5B1%5D=2&paperTypes%5B2%5D=8"
+                    "&showTraded=false&withBestLimits=false",
+                    headers=tse_h,
+                    timeout=(5, 10),
+                )
+                if r1.status_code == 200:
+                    for it in r1.json().get("closingPriceDaily", []):
+                        ns = normalize_symbol(it.get("lVal18AFC"))
+                        if not ns:
+                            continue
+                        pc = parse_number(it.get("pClosing"))
+                        py = parse_number(it.get("priceYesterday"))
+                        if pc is not None and py is not None and py > 0:
+                            pct_map[ns] = round((pc - py) / py * 100.0, 2)
+                    if len(pct_map) > 100:
+                        return pct_map
+            except Exception:
+                pass
+            try:
+                r2 = s.get(
+                    "http://old.tsetmc.com/tsev2/data/MarketWatchPlus.aspx?h=0&r=0",
+                    headers={"User-Agent": tse_h["User-Agent"], "Accept-Encoding": "gzip, deflate"},
+                    timeout=(5, 10),
+                )
+                if r2.status_code == 200 and "@" in r2.text:
+                    parts = r2.text.split("@")
+                    if len(parts) >= 3 and ";" in parts[2]:
+                        for ln in parts[2].split(";"):
+                            c = ln.split(",")
+                            if len(c) < 14:
+                                continue
+                            ns = normalize_symbol(c[2])
+                            if not ns:
+                                continue
+                            pc = parse_number(c[6])
+                            py = parse_number(c[13])
+                            if pc is not None and py is not None and py > 0:
+                                pct_map[ns] = round((pc - py) / py * 100.0, 2)
+                        if len(pct_map) > 100:
+                            return pct_map
+            except Exception:
+                pass
+
+    dirs = search_dirs or [Path.cwd(), Path(__file__).resolve().parent]
+    for d in dirs:
+        tape_csv = d / "Tape_Reading_Latest.csv"
+        if tape_csv.exists():
+            try:
+                tdf = pd.read_csv(tape_csv, encoding="utf-8-sig")
+                if "نماد" in tdf.columns and "درصد_پایانی_امروز_%" in tdf.columns:
+                    for _, tr in tdf[["نماد", "درصد_پایانی_امروز_%"]].dropna().iterrows():
+                        ns = normalize_symbol(tr["نماد"])
+                        v = parse_number(tr["درصد_پایانی_امروز_%"])
+                        if ns and v is not None:
+                            pct_map[ns] = round(v, 2)
+                    if pct_map:
+                        return pct_map
+            except Exception:
+                pass
+
+        mw_files = sorted(glob.glob(str(d / "MarketWatchPlus-*.csv")), key=os.path.getmtime, reverse=True)
+        if mw_files:
+            try:
+                mw = pd.read_csv(mw_files[0], skiprows=2)
+                mw.columns = [str(c).strip() for c in mw.columns]
+                if "نماد" in mw.columns and "قیمت پایانی - درصد" in mw.columns:
+                    for _, mr in mw[["نماد", "قیمت پایانی - درصد"]].dropna().iterrows():
+                        ns = normalize_symbol(mr["نماد"])
+                        v = parse_number(mr["قیمت پایانی - درصد"])
+                        if ns and v is not None:
+                            pct_map[ns] = round(v, 2)
+                    if pct_map:
+                        return pct_map
+            except Exception:
+                pass
+
+    return pct_map
 
 
 def _read_sheet_records(ws) -> dict[str, dict[str, Any]]:
@@ -299,6 +480,9 @@ def add_portfolio_sheet_to_workbook(
     wb: openpyxl.Workbook,
     portfolio_path: str | Path,
     jalali_today: str = "",
+    close_pct_map: dict[str, float] | None = None,
+    existing_workbook_path: str | Path | None = None,
+    fetch_live_close_pct: bool = True,
 ) -> dict[str, Any]:
     """
     افزودن یا جایگزینی شیت «پورتفوی من» درست در کنار «بانک کامل کل بازار» (شیت دوم).
@@ -306,9 +490,15 @@ def add_portfolio_sheet_to_workbook(
     if OPS_SHEET_NAME not in wb.sheetnames:
         raise ValueError(f"شیت «{OPS_SHEET_NAME}» در فایل اکسل یافت نشد.")
 
+    saved_costs = _read_existing_cost_prices(wb, existing_workbook_path=existing_workbook_path)
     df_port = load_portfolio_dataframe(portfolio_path)
     ops_raw = _read_sheet_records(wb[OPS_SHEET_NAME])
     inv_raw = _read_sheet_records(wb[INV_SHEET_NAME]) if INV_SHEET_NAME in wb.sheetnames else {}
+
+    if close_pct_map is None:
+        close_pct_map = fetch_today_close_pct_map(allow_network=fetch_live_close_pct)
+    else:
+        close_pct_map = {normalize_symbol(k): float(v) for k, v in close_pct_map.items() if normalize_symbol(k) and parse_number(v) is not None}
 
     # تکمیل فیلدهای فرمولی بانک و سرمایه‌گذاری‌ها در پایتون
     ops_map: dict[str, dict[str, Any]] = {}
@@ -359,17 +549,18 @@ def add_portfolio_sheet_to_workbook(
 
     fill_navy = PatternFill("solid", fgColor="1B365D")
     fill_head = PatternFill("solid", fgColor="244062")
+    fill_head_cost = PatternFill("solid", fgColor="2F5597")
     fill_head_nav = PatternFill("solid", fgColor="4B3B6B")
     fill_head_tape = PatternFill("solid", fgColor="1F5C4E")
     fill_sub = PatternFill("solid", fgColor="E9EDF4")
     fill_kpi = PatternFill("solid", fgColor="F2F5FA")
     fill_zebra = PatternFill("solid", fgColor="F5F8FC")
     fill_white = PatternFill("solid", fgColor="FFFFFF")
+    fill_input = PatternFill("solid", fgColor="FFFDF0")
     fill_total = PatternFill("solid", fgColor="D9E1F2")
     fill_green = PatternFill("solid", fgColor="E2EFDA")
     fill_red = PatternFill("solid", fgColor="FFC7CE")
     fill_yellow = PatternFill("solid", fgColor="FFF2CC")
-    fill_purple = PatternFill("solid", fgColor="E4DFEC")
     fill_muted = PatternFill("solid", fgColor="F2F2F2")
 
     headers = [
@@ -378,12 +569,15 @@ def add_portfolio_sheet_to_workbook(
         "نماد پایه",
         "نام شرکت",
         "صنعت",
-        "نوع تحلیل",
         "تعداد سهم",
+        "قیمت تمام شده خرید",
+        "قیمت پایانی",
+        "درصد پایانی امروز %",
         "ارزش ریالی",
+        "سود و زیان (ریال)",
+        "سود و زیان %",
         "درصد از کل %",
         "ارزش بازار همت",
-        "قیمت پایانی",
         "EPS Forward",
         "Forward P/E",
         "Forward DPS",
@@ -421,12 +615,15 @@ def add_portfolio_sheet_to_workbook(
         "نماد پایه": 11,
         "نام شرکت": 26,
         "صنعت": 15,
-        "نوع تحلیل": 23,
         "تعداد سهم": 12,
+        "قیمت تمام شده خرید": 15,
+        "قیمت پایانی": 12,
+        "درصد پایانی امروز %": 13,
         "ارزش ریالی": 16,
+        "سود و زیان (ریال)": 16,
+        "سود و زیان %": 12,
         "درصد از کل %": 11,
         "ارزش بازار همت": 12,
-        "قیمت پایانی": 12,
         "EPS Forward": 12,
         "Forward P/E": 11,
         "Forward DPS": 12,
@@ -458,7 +655,10 @@ def add_portfolio_sheet_to_workbook(
         "کد سهامداری": 12,
         "وضعیت گزارش": 15,
     }
+    col_idx = {h: idx for idx, h in enumerate(headers, 1)}
+    col_let = {h: get_column_letter(idx) for idx, h in enumerate(headers, 1)}
     hidden_cols = {"نوع دارایی", "کارگزار ناظر", "کد سهامداری", "وضعیت گزارش"}
+    cost_header_cols = {"قیمت تمام شده خرید", "سود و زیان (ریال)", "سود و زیان %"}
     nav_header_cols = {"NAV هر سهم", "P/NAV", "تخفیف به NAV %"}
     tape_header_cols = {"قدرت خریدار حقیقی", "خالص ورود پول میلیارد", "امتیاز تاییدیه ۴گانه", "وضعیت تابلوخوانی"}
 
@@ -488,7 +688,9 @@ def add_portfolio_sheet_to_workbook(
     ws.row_dimensions[header_row].height = 40
     for idx, h in enumerate(headers, 1):
         c = ws.cell(row=header_row, column=idx, value=h)
-        if h in nav_header_cols:
+        if h in cost_header_cols:
+            c.fill = fill_head_cost
+        elif h in nav_header_cols:
             c.fill = fill_head_nav
         elif h in tape_header_cols:
             c.fill = fill_head_tape
@@ -526,9 +728,20 @@ def add_portfolio_sheet_to_workbook(
         "inv_w_disc_den": 0.0,
         "all_w_score_num": 0.0,
         "all_w_score_den": 0.0,
+        "all_w_chg_num": 0.0,
+        "all_w_chg_den": 0.0,
     }
 
     total_row = data_start_row + len(df_port)
+    c_qty = col_let["تعداد سهم"]
+    c_cost = col_let["قیمت تمام شده خرید"]
+    c_price = col_let["قیمت پایانی"]
+    c_val = col_let["ارزش ریالی"]
+    c_pnl = col_let["سود و زیان (ریال)"]
+    c_pnl_pct = col_let["سود و زیان %"]
+    c_pct = col_let["درصد از کل %"]
+    c_dps = col_let["Forward DPS"]
+    c_div = col_let["سود نقدی تخمینی (م.تومان)"]
 
     for i, (_, prow) in enumerate(df_port.iterrows()):
         r = data_start_row + i
@@ -657,9 +870,35 @@ def add_portfolio_sheet_to_workbook(
         def _v(x: Any) -> Any:
             return "—" if x is None else x
 
-        # فرمول زنده درصد از کل و سود نقدی تخمینی (میلیون تومان)
-        pct_formula = f"=IF($H${total_row}>0, ROUND(H{r}/$H${total_row}*100, 2), 0)"
-        est_div_formula = f'=IF(AND(ISNUMBER(G{r}),ISNUMBER(N{r})), ROUND(G{r}*N{r}/10000000, 2), "—")'
+        # قیمت تمام شده خرید (از فایل ورودی یا مقادیر ذخیره‌شده قبلی در شیت)
+        ns_raw = normalize_symbol(raw_sym)
+        ns_base = normalize_symbol(base_sym)
+        cost_price = parse_number(prow.get("_cost"))
+        if cost_price is None or cost_price <= 0:
+            cost_price = saved_costs.get(ns_raw) or saved_costs.get(ns_base)
+        cost_cell_val: Any = int(round(cost_price)) if (cost_price is not None and cost_price > 0) else None
+
+        # درصد پایانی امروز %
+        today_close_pct = close_pct_map.get(ns_base)
+        if today_close_pct is None:
+            today_close_pct = close_pct_map.get(ns_raw)
+        if today_close_pct is not None and val_rial > 0:
+            stats["all_w_chg_num"] += today_close_pct * val_rial
+            stats["all_w_chg_den"] += val_rial
+
+        # فرمول‌های زنده درصد از کل، سود و زیان، و سود نقدی تخمینی
+        pct_formula = f"=IF(${c_val}${total_row}>0, ROUND({c_val}{r}/${c_val}${total_row}*100, 2), 0)"
+        pnl_formula = (
+            f'=IF(AND(ISNUMBER({c_cost}{r}),{c_cost}{r}>0,ISNUMBER({c_qty}{r}),{c_qty}{r}>0),'
+            f' IF(ISNUMBER({c_price}{r}), ROUND({c_qty}{r}*({c_price}{r}-{c_cost}{r}), 0),'
+            f' ROUND({c_val}{r}-{c_qty}{r}*{c_cost}{r}, 0)), "")'
+        )
+        pnl_pct_formula = (
+            f'=IF(AND(ISNUMBER({c_cost}{r}),{c_cost}{r}>0,ISNUMBER({c_qty}{r}),{c_qty}{r}>0),'
+            f' IF(ISNUMBER({c_price}{r}), ROUND(({c_price}{r}-{c_cost}{r})/{c_cost}{r}*100, 2),'
+            f' ROUND(({c_val}{r}/({c_qty}{r}*{c_cost}{r})-1)*100, 2)), "")'
+        )
+        est_div_formula = f'=IF(AND(ISNUMBER({c_qty}{r}),ISNUMBER({c_dps}{r})), ROUND({c_qty}{r}*{c_dps}{r}/10000000, 2), "—")'
         base_sym_val = f'=HYPERLINK("https://codal.ir/ReportList.aspx?search&Symbol={base_sym}", "{base_sym}")' if (is_ops or is_inv) else base_sym
 
         row_vals = [
@@ -668,12 +907,15 @@ def add_portfolio_sheet_to_workbook(
             base_sym_val,
             comp_name,
             ind,
-            analysis_type,
             int(round(qty)),
+            cost_cell_val,
+            _v(price),
+            _v(today_close_pct),
             int(round(val_rial)),
+            pnl_formula,
+            pnl_pct_formula,
             pct_formula,
             _v(mcap),
-            _v(price),
             _v(eps_f),
             _v(fpe),
             _v(dps_f),
@@ -717,19 +959,24 @@ def add_portfolio_sheet_to_workbook(
 
             if hn == "نماد پایه" and (is_ops or is_inv):
                 c.font = f_link
-            elif hn in {"ردیف", "نماد پورتفوی", "امتیاز کل", "درجه بندی", "ارزش ریالی"}:
+            elif hn in {"ردیف", "نماد پورتفوی", "امتیاز کل", "درجه بندی", "ارزش ریالی", "سود و زیان (ریال)"}:
                 c.font = f_bold
 
             if hn == "صنعت" and str(v) in IND_COLORS:
                 c.fill = PatternFill("solid", fgColor=IND_COLORS[str(v)])
                 c.font = f_bold
-            elif hn == "نوع تحلیل" and is_inv:
-                c.fill = fill_purple
+            elif hn == "قیمت تمام شده خرید":
+                c.fill = fill_input
                 c.font = f_bold
 
             # فرمت اعداد
-            if hn in {"ردیف", "تعداد سهم", "ارزش ریالی", "قیمت پایانی", "EPS Forward", "Forward DPS", "NAV هر سهم", "ارزش منصفانه پایه", "امتیاز تاییدیه ۴گانه"} and isinstance(v, (int, float, np.number)):
-                c.number_format = "#,##0"
+            if hn in {"ردیف", "تعداد سهم", "قیمت تمام شده خرید", "ارزش ریالی", "قیمت پایانی", "EPS Forward", "Forward DPS", "NAV هر سهم", "ارزش منصفانه پایه", "امتیاز تاییدیه ۴گانه"}:
+                if hn == "قیمت تمام شده خرید" or isinstance(v, (int, float, np.number)):
+                    c.number_format = "#,##0"
+            elif hn == "سود و زیان (ریال)":
+                c.number_format = "+#,##0;-#,##0;0"
+            elif hn == "سود و زیان %":
+                c.number_format = '+0.00"%";-0.00"%";0.00"%"'
             elif hn in {"درصد از کل %", "سود نقدی تخمینی (م.تومان)"}:
                 c.number_format = "#,##0.00"
             elif hn in {"ارزش بازار همت", "Forward P/E", "Forward P/D", "P/NAV", "P/B", "کیفیت سود", "نسبت جاری", "R/R", "قدرت خریدار حقیقی", "خالص ورود پول میلیارد"} and isinstance(v, (int, float, np.number)):
@@ -738,7 +985,14 @@ def add_portfolio_sheet_to_workbook(
                 c.number_format = "#,##0.0"
 
             # رنگ‌بندی مقادیر کلیدی
-            if hn == "شتاب فروش %" and isinstance(v, (int, float, np.number)):
+            if hn == "درصد پایانی امروز %" and isinstance(v, (int, float, np.number)):
+                fv = float(v)
+                c.number_format = '+0.00"%";-0.00"%";0.00"%"'
+                if fv > 0:
+                    c.font, c.fill = f_pos, fill_green
+                elif fv < 0:
+                    c.font, c.fill = f_neg, fill_red
+            elif hn == "شتاب فروش %" and isinstance(v, (int, float, np.number)):
                 fv = float(v)
                 if fv > 0:
                     c.number_format, c.font, c.fill = '"🟢 +"0.0"%"', f_pos, fill_green
@@ -798,12 +1052,20 @@ def add_portfolio_sheet_to_workbook(
         c.font = f_bold
         c.alignment = Alignment(horizontal="center", vertical="center")
 
-    ws.cell(row=total_row, column=2, value="جمع / میانگین وزنی")
-    ws.cell(row=total_row, column=7, value=f"=SUM(G{data_start_row}:G{last_data_row})").number_format = "#,##0"
-    ws.cell(row=total_row, column=8, value=f"=SUM(H{data_start_row}:H{last_data_row})").number_format = "#,##0"
-    ws.cell(row=total_row, column=9, value=f"=ROUND(SUM(I{data_start_row}:I{last_data_row}), 1)").number_format = "#,##0.0"
+    ws.cell(row=total_row, column=col_idx["نماد پورتفوی"], value="جمع / میانگین وزنی")
+    ws.cell(row=total_row, column=col_idx["تعداد سهم"], value=f"=SUM({c_qty}{data_start_row}:{c_qty}{last_data_row})").number_format = "#,##0"
+    ws.cell(row=total_row, column=col_idx["ارزش ریالی"], value=f"=SUM({c_val}{data_start_row}:{c_val}{last_data_row})").number_format = "#,##0"
+    ws.cell(row=total_row, column=col_idx["سود و زیان (ریال)"], value=f"=SUM({c_pnl}{data_start_row}:{c_pnl}{last_data_row})").number_format = "+#,##0;-#,##0;0"
+    total_cost_expr = f"SUMPRODUCT({c_qty}{data_start_row}:{c_qty}{last_data_row},{c_cost}{data_start_row}:{c_cost}{last_data_row})"
+    ws.cell(
+        row=total_row,
+        column=col_idx["سود و زیان %"],
+        value=f'=IF({total_cost_expr}>0, ROUND({c_pnl}{total_row}/{total_cost_expr}*100, 2), "—")',
+    ).number_format = '+0.00"%";-0.00"%";0.00"%"'
+    ws.cell(row=total_row, column=col_idx["درصد از کل %"], value=f"=ROUND(SUM({c_pct}{data_start_row}:{c_pct}{last_data_row}), 1)").number_format = "#,##0.0"
 
     # میانگین‌های وزنی (برای P/E و P/D پورتفوی از میانگین هارمونیک = مجموع ارزش / مجموع سود یا سود نقدی استفاده می‌شود)
+    w_chg = round(stats["all_w_chg_num"] / stats["all_w_chg_den"], 2) if stats["all_w_chg_den"] > 0 else "—"
     w_fpe = round(stats["ops_w_pe_den"] / stats["ops_w_pe_num"], 2) if stats["ops_w_pe_num"] > 0 else "—"
     w_fpd = round(stats["ops_w_pd_den"] / stats["ops_w_pd_num"], 2) if stats["ops_w_pd_num"] > 0 else "—"
     w_divy = round(stats["ops_w_divy_num"] / stats["ops_w_divy_den"], 1) if stats["ops_w_divy_den"] > 0 else "—"
@@ -811,27 +1073,36 @@ def add_portfolio_sheet_to_workbook(
     w_disc = round(stats["inv_w_disc_num"] / stats["inv_w_disc_den"], 1) if stats["inv_w_disc_den"] > 0 else "—"
     w_score = round(stats["all_w_score_num"] / stats["all_w_score_den"], 1) if stats["all_w_score_den"] > 0 else "—"
 
-    ws.cell(row=total_row, column=13, value=w_fpe).number_format = "#,##0.00"
-    ws.cell(row=total_row, column=16, value=w_fpd).number_format = "#,##0.00"
-    ws.cell(row=total_row, column=17, value=w_divy).number_format = "#,##0.0"
-    ws.cell(row=total_row, column=18, value=f"=ROUND(SUM(R{data_start_row}:R{last_data_row}), 2)").number_format = "#,##0.00"
-    ws.cell(row=total_row, column=20, value=w_pnav).number_format = "#,##0.00"
-    ws.cell(row=total_row, column=21, value=w_disc).number_format = "#,##0.0"
-    ws.cell(row=total_row, column=31, value=w_score).number_format = "#,##0.0"
-    ws.cell(row=total_row, column=32, value=compute_grade(w_score if isinstance(w_score, (int, float)) else None))
+    chg_total_cell = ws.cell(row=total_row, column=col_idx["درصد پایانی امروز %"], value=w_chg)
+    if isinstance(w_chg, (int, float)):
+        chg_total_cell.number_format = '+0.00"%";-0.00"%";0.00"%"'
+        if w_chg > 0:
+            chg_total_cell.font, chg_total_cell.fill = f_pos, fill_green
+        elif w_chg < 0:
+            chg_total_cell.font, chg_total_cell.fill = f_neg, fill_red
+
+    ws.cell(row=total_row, column=col_idx["Forward P/E"], value=w_fpe).number_format = "#,##0.00"
+    ws.cell(row=total_row, column=col_idx["Forward P/D"], value=w_fpd).number_format = "#,##0.00"
+    ws.cell(row=total_row, column=col_idx["بازده نقدی %"], value=w_divy).number_format = "#,##0.0"
+    ws.cell(row=total_row, column=col_idx["سود نقدی تخمینی (م.تومان)"], value=f"=ROUND(SUM({c_div}{data_start_row}:{c_div}{last_data_row}), 2)").number_format = "#,##0.00"
+    ws.cell(row=total_row, column=col_idx["P/NAV"], value=w_pnav).number_format = "#,##0.00"
+    ws.cell(row=total_row, column=col_idx["تخفیف به NAV %"], value=w_disc).number_format = "#,##0.0"
+    ws.cell(row=total_row, column=col_idx["امتیاز کل"], value=w_score).number_format = "#,##0.0"
+    ws.cell(row=total_row, column=col_idx["درجه بندی"], value=compute_grade(w_score if isinstance(w_score, (int, float)) else None))
 
     # پر کردن نوار KPI خلاصه در ردیف‌های 4 و 5
     ops_w_pct = round(stats["ops_value"] / stats["total_value_rial"] * 100.0, 1) if stats["total_value_rial"] > 0 else 0.0
     inv_w_pct = round(stats["inv_value"] / stats["total_value_rial"] * 100.0, 1) if stats["total_value_rial"] > 0 else 0.0
     kpi_cards = [
-        ("B", "D", "ارزش کل پورتفوی (میلیون تومان)", f"=ROUND(H{total_row}/10000000, 2)", "#,##0.00"),
-        ("E", "G", "ترکیب نمادها (تولیدی / هلدینگ / سایر)", f"{stats['ops_count']} تولیدی | {stats['inv_count']} هلدینگ | {stats['other_count']} سایر", None),
-        ("H", "J", "وزن تولیدی/بانکی در برابر هلدینگ", f"{ops_w_pct}% تولیدی/بانکی | {inv_w_pct}% هلدینگ", None),
-        ("K", "M", "میانگین وزنی Forward P/E (تولیدی/بانکی)", w_fpe, "#,##0.00"),
-        ("N", "P", "میانگین وزنی Forward P/D | بازده نقدی %", f"{w_fpd}  |  {w_divy}%", None),
-        ("Q", "S", "سود نقدی تخمینی سالانه (میلیون تومان)", f"=R{total_row}", "#,##0.00"),
-        ("T", "V", "میانگین وزنی P/NAV هلدینگ‌ها (تخفیف)", f"{w_pnav} ({w_disc}%)" if isinstance(w_pnav, (int, float)) else "—", None),
-        ("W", "Y", "میانگین وزنی امتیاز کل پورتفوی", w_score, "#,##0.0"),
+        ("B", "D", "ارزش کل پورتفوی (میلیون تومان)", f"=ROUND({c_val}{total_row}/10000000, 2)", "#,##0.00"),
+        ("E", "G", "سود و زیان کل (میلیون تومان)", f"=ROUND({c_pnl}{total_row}/10000000, 2)", "+#,##0.00;-#,##0.00;0.00"),
+        ("H", "J", "ترکیب نمادها (تولیدی / هلدینگ / سایر)", f"{stats['ops_count']} تولیدی | {stats['inv_count']} هلدینگ | {stats['other_count']} سایر", None),
+        ("K", "M", "وزن تولیدی/بانکی در برابر هلدینگ", f"{ops_w_pct}% تولیدی/بانکی | {inv_w_pct}% هلدینگ", None),
+        ("N", "P", "میانگین وزنی Forward P/E (تولیدی/بانکی)", w_fpe, "#,##0.00"),
+        ("Q", "S", "میانگین وزنی Forward P/D | بازده نقدی %", f"{w_fpd}  |  {w_divy}%", None),
+        ("T", "V", "سود نقدی تخمینی سالانه (میلیون تومان)", f"={c_div}{total_row}", "#,##0.00"),
+        ("W", "Y", "میانگین وزنی P/NAV هلدینگ‌ها (تخفیف)", f"{w_pnav} ({w_disc}%)" if isinstance(w_pnav, (int, float)) else "—", None),
+        ("Z", "AB", "میانگین وزنی امتیاز کل پورتفوی", w_score, "#,##0.0"),
     ]
     for c_start, c_end, lbl, val, num_fmt in kpi_cards:
         ws.merge_cells(f"{c_start}4:{c_end}4")
@@ -855,13 +1126,32 @@ def add_portfolio_sheet_to_workbook(
     # فعال‌سازی AutoFilter روی جدول پورتفوی
     ws.auto_filter.ref = f"A{header_row}:{last_col_letter}{last_data_row}"
 
-    # Conditional formatting تکمیلی برای امتیاز کل
+    # Conditional formatting تکمیلی برای درجه بندی و سود و زیان زنده
+    c_grade = col_let["درجه بندی"]
     ws.conditional_formatting.add(
-        f"AF{data_start_row}:AF{last_data_row}",
+        f"{c_grade}{data_start_row}:{c_grade}{last_data_row}",
         CellIsRule(operator="equal", formula=['"A+"'], fill=fill_green, font=f_green),
+    )
+    for pnl_col in (c_pnl, c_pnl_pct):
+        ws.conditional_formatting.add(
+            f"{pnl_col}{data_start_row}:{pnl_col}{total_row}",
+            FormulaRule(formula=[f"AND(ISNUMBER({pnl_col}{data_start_row}),{pnl_col}{data_start_row}>0)"], fill=fill_green, font=f_pos),
+        )
+        ws.conditional_formatting.add(
+            f"{pnl_col}{data_start_row}:{pnl_col}{total_row}",
+            FormulaRule(formula=[f"AND(ISNUMBER({pnl_col}{data_start_row}),{pnl_col}{data_start_row}<0)"], fill=fill_red, font=f_neg),
+        )
+    ws.conditional_formatting.add(
+        "E5:E5",
+        FormulaRule(formula=["AND(ISNUMBER(E5),E5>0)"], fill=fill_green, font=f_pos),
+    )
+    ws.conditional_formatting.add(
+        "E5:E5",
+        FormulaRule(formula=["AND(ISNUMBER(E5),E5<0)"], fill=fill_red, font=f_neg),
     )
 
     stats.update({
+        "weighted_close_pct": w_chg,
         "weighted_forward_pe": w_fpe,
         "weighted_forward_pd": w_fpd,
         "weighted_div_yield": w_divy,
@@ -890,12 +1180,19 @@ def update_excel_with_portfolio(
     portfolio_path: str | Path,
     output_path: str | Path | None = None,
     jalali_today: str = "",
+    fetch_live_close_pct: bool = True,
 ) -> tuple[Path, dict[str, Any]]:
     wb_path = Path(workbook_path)
     if not wb_path.exists():
         raise FileNotFoundError(f"فایل اکسل یافت نشد: {wb_path}")
     wb = openpyxl.load_workbook(wb_path)
-    stats = add_portfolio_sheet_to_workbook(wb, portfolio_path, jalali_today=jalali_today)
+    stats = add_portfolio_sheet_to_workbook(
+        wb,
+        portfolio_path,
+        jalali_today=jalali_today,
+        existing_workbook_path=wb_path,
+        fetch_live_close_pct=fetch_live_close_pct,
+    )
     target = Path(output_path) if output_path else wb_path
     try:
         wb.save(target)
@@ -912,6 +1209,7 @@ def main():
     parser.add_argument("--portfolio", "-p", default=None, help="مسیر فایل پورتفوی CSV یا XLSX (در صورت خالی بودن به‌صورت خودکار جستجو می‌شود)")
     parser.add_argument("--output", "-o", default=None, help="مسیر خروجی (در صورت خالی بودن روی فایل ورودی ذخیره می‌شود)")
     parser.add_argument("--date", default="", help="تاریخ شمسی اختیاری برای تیتر")
+    parser.add_argument("--no-fetch", action="store_true", help="عدم دریافت آنلاین درصد پایانی امروز از TSETMC (استفاده فقط از کش محلی)")
     args = parser.parse_args()
 
     portfolio_path = args.portfolio
@@ -922,7 +1220,13 @@ def main():
         portfolio_path = str(found)
         print(f"فایل پورتفوی به‌صورت خودکار شناسایی شد: {portfolio_path}")
 
-    out_path, stats = update_excel_with_portfolio(args.workbook, portfolio_path, args.output, jalali_today=args.date)
+    out_path, stats = update_excel_with_portfolio(
+        args.workbook,
+        portfolio_path,
+        args.output,
+        jalali_today=args.date,
+        fetch_live_close_pct=not args.no_fetch,
+    )
     print(f"شیت «{SHEET_NAME}» با موفقیت در فایل ذخیره شد: {out_path}")
     print(f"کل ردیف‌ها: {stats['total_rows']} | تولیدی/بانکی: {stats['ops_count']} ({stats['ops_weight_pct']}%) | هلدینگ: {stats['inv_count']} ({stats['inv_weight_pct']}%) | سایر/تبعی: {stats['other_count']}")
     print(f"ارزش کل: {stats['total_value_rial']/1e7:,.2f} میلیون تومان | سود نقدی تخمینی: {stats['est_div_mtoman']:,.2f} میلیون تومان")

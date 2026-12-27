@@ -49,6 +49,7 @@ TAPE_COLUMNS = [
     "نماد",
     "کد_تابلو",
     "قیمت_پایانی_تابلو",
+    "درصد_پایانی_امروز_%",
     "آخرین_معامله_تابلو",
     "ارزش_معاملات_میلیارد",
     "حجم_معاملات",
@@ -159,10 +160,18 @@ def _fetch_market_watch_and_client_type() -> tuple[pd.DataFrame, requests.Sessio
                         ins_code = str(it.get("insCode") or "").strip()
                         if not ins_code:
                             continue
+                        pc_val = to_num(it.get("pClosing"))
+                        py_val = to_num(it.get("priceYesterday"))
+                        close_pct = (
+                            round((pc_val - py_val) / py_val * 100.0, 2)
+                            if (not np.isnan(pc_val) and not np.isnan(py_val) and py_val > 0)
+                            else np.nan
+                        )
                         mw_rows.append({
                             "نماد": sym,
                             "کد_تابلو": ins_code,
-                            "قیمت_پایانی_تابلو": to_num(it.get("pClosing")),
+                            "قیمت_پایانی_تابلو": pc_val,
+                            "درصد_پایانی_امروز_%": close_pct,
                             "آخرین_معامله_تابلو": to_num(it.get("pDrCotVal")),
                             "حجم_معاملات": to_num(it.get("qTotTran5J")),
                             "ارزش_معاملات_ریال": to_num(it.get("qTotCap")),
@@ -192,10 +201,18 @@ def _fetch_market_watch_and_client_type() -> tuple[pd.DataFrame, requests.Sessio
                             ins_code = str(c[0]).strip()
                             if not ins_code:
                                 continue
+                            pc_val = to_num(c[6])
+                            py_val = to_num(c[13]) if len(c) > 13 else np.nan
+                            close_pct = (
+                                round((pc_val - py_val) / py_val * 100.0, 2)
+                                if (not np.isnan(pc_val) and not np.isnan(py_val) and py_val > 0)
+                                else np.nan
+                            )
                             mw_rows.append({
                                 "نماد": sym,
                                 "کد_تابلو": ins_code,
-                                "قیمت_پایانی_تابلو": to_num(c[6]),
+                                "قیمت_پایانی_تابلو": pc_val,
+                                "درصد_پایانی_امروز_%": close_pct,
                                 "آخرین_معامله_تابلو": to_num(c[7]),
                                 "حجم_معاملات": to_num(c[9]),
                                 "ارزش_معاملات_ریال": to_num(c[10]),

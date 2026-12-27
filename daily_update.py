@@ -377,16 +377,25 @@ def fetch_latest_prices(allow_local_fallback: bool = False) -> pd.DataFrame:
         try:
             r1 = s.get("https://cdn.tsetmc.com/api/ClosingPrice/GetMarketWatch?market=0&paperTypes%5B0%5D=1&paperTypes%5B1%5D=2&paperTypes%5B2%5D=8&showTraded=false&withBestLimits=true", headers=tse_h, timeout=(15, 35))
             if r1.status_code == 200:
-                rows = [{
-                    "نماد": norm(it.get("lVal18AFC")),
-                    "نام_جدید": norm(it.get("lVal30")),
-                    "قیمت_پایانی_جدید": to_num(it.get("pClosing")),
-                    "ارزش_معاملات_جدید": to_num(it.get("qTotCap")),
-                    "EPS_تابلو_جدید": to_num(it.get("eps")),
-                    "کد_بازار_جدید": to_num(it.get("flow")),
-                    "تعداد_سهام_تابلو_جدید": to_num(it.get("zTitad")),
-                    "کد_گروه_بورس_جدید": to_num(it.get("cSecVal")),
-                } for it in r1.json().get("closingPriceDaily", []) if norm(it.get("lVal18AFC")) and not re.search(r"\d$|ح$", norm(it.get("lVal18AFC")))]
+                rows = []
+                for it in r1.json().get("closingPriceDaily", []):
+                    sym_it = norm(it.get("lVal18AFC"))
+                    if not sym_it or re.search(r"\d$|ح$", sym_it):
+                        continue
+                    pc_v = to_num(it.get("pClosing"))
+                    py_v = to_num(it.get("priceYesterday"))
+                    pct_v = round((pc_v - py_v) / py_v * 100.0, 2) if (pd.notna(pc_v) and pd.notna(py_v) and py_v > 0) else np.nan
+                    rows.append({
+                        "نماد": sym_it,
+                        "نام_جدید": norm(it.get("lVal30")),
+                        "قیمت_پایانی_جدید": pc_v,
+                        "درصد_پایانی_امروز_جدید": pct_v,
+                        "ارزش_معاملات_جدید": to_num(it.get("qTotCap")),
+                        "EPS_تابلو_جدید": to_num(it.get("eps")),
+                        "کد_بازار_جدید": to_num(it.get("flow")),
+                        "تعداد_سهام_تابلو_جدید": to_num(it.get("zTitad")),
+                        "کد_گروه_بورس_جدید": to_num(it.get("cSecVal")),
+                    })
                 df_p = pd.DataFrame(rows).drop_duplicates("نماد")
                 if len(df_p) > 300:
                     print(f"قیمت‌های روز و کد بازار از TSETMC دریافت شد ({len(df_p)} نماد).")
@@ -398,16 +407,28 @@ def fetch_latest_prices(allow_local_fallback: bool = False) -> pd.DataFrame:
             if r2.status_code == 200 and "@" in r2.text:
                 parts = r2.text.split("@")
                 if len(parts) >= 3 and ";" in parts[2]:
-                    rows = [{
-                        "نماد": norm(c[2]),
-                        "نام_جدید": norm(c[3]),
-                        "قیمت_پایانی_جدید": to_num(c[6]),
-                        "ارزش_معاملات_جدید": to_num(c[10]),
-                        "EPS_تابلو_جدید": to_num(c[14]),
-                        "کد_بازار_جدید": to_num(c[17]),
-                        "تعداد_سهام_تابلو_جدید": to_num(c[21]) if len(c) > 21 else np.nan,
-                        "کد_گروه_بورس_جدید": to_num(c[18]) if len(c) > 18 else np.nan,
-                    } for c in (ln.split(",") for ln in parts[2].split(";")) if len(c) >= 18 and norm(c[2]) and not re.search(r"\d$|ح$", norm(c[2]))]
+                    rows = []
+                    for ln in parts[2].split(";"):
+                        c = ln.split(",")
+                        if len(c) < 18:
+                            continue
+                        sym_c = norm(c[2])
+                        if not sym_c or re.search(r"\d$|ح$", sym_c):
+                            continue
+                        pc_v = to_num(c[6])
+                        py_v = to_num(c[13]) if len(c) > 13 else np.nan
+                        pct_v = round((pc_v - py_v) / py_v * 100.0, 2) if (pd.notna(pc_v) and pd.notna(py_v) and py_v > 0) else np.nan
+                        rows.append({
+                            "نماد": sym_c,
+                            "نام_جدید": norm(c[3]),
+                            "قیمت_پایانی_جدید": pc_v,
+                            "درصد_پایانی_امروز_جدید": pct_v,
+                            "ارزش_معاملات_جدید": to_num(c[10]),
+                            "EPS_تابلو_جدید": to_num(c[14]),
+                            "کد_بازار_جدید": to_num(c[17]),
+                            "تعداد_سهام_تابلو_جدید": to_num(c[21]) if len(c) > 21 else np.nan,
+                            "کد_گروه_بورس_جدید": to_num(c[18]) if len(c) > 18 else np.nan,
+                        })
                     df_p = pd.DataFrame(rows).drop_duplicates("نماد")
                     if len(df_p) > 300:
                         print(f"قیمت‌ها از سرور پشتیبان TSETMC دریافت شد ({len(df_p)} نماد).")
@@ -426,6 +447,7 @@ def fetch_latest_prices(allow_local_fallback: bool = False) -> pd.DataFrame:
                 "نماد": mw["نماد"],
                 "نام_جدید": mw["نام"].apply(norm) if "نام" in mw.columns else "",
                 "قیمت_پایانی_جدید": mw["قیمت پایانی - مقدار"].apply(to_num),
+                "درصد_پایانی_امروز_جدید": mw["قیمت پایانی - درصد"].apply(to_num) if "قیمت پایانی - درصد" in mw.columns else np.nan,
                 "ارزش_معاملات_جدید": mw["ارزش"].apply(to_num),
                 "EPS_تابلو_جدید": mw["EPS"].apply(to_num) if "EPS" in mw.columns else np.nan,
                 "کد_بازار_جدید": np.nan,
@@ -1949,10 +1971,29 @@ def save_final_workbook(df_ops_top: pd.DataFrame, df_inv_all: pd.DataFrame, df_o
         ws_i.conditional_formatting.add(f"L4:L{last_ri}", FormulaRule(formula=["AND(ISNUMBER(L4),L4<0)"], fill=fill_red, font=f_neg))
     try:
         from pathlib import Path
-        from portfolio_sheet import add_portfolio_sheet_to_workbook, find_default_portfolio_file
+        from portfolio_sheet import add_portfolio_sheet_to_workbook, find_default_portfolio_file, normalize_symbol
         port_file = find_default_portfolio_file([Path.cwd(), Path(__file__).resolve().parent])
         if port_file is not None:
-            p_stats = add_portfolio_sheet_to_workbook(wb, port_file, jalali_today=jalali_today)
+            close_pct_map = {}
+            for src_df, col_name in [(df_ops_all, "درصد_پایانی_امروز"), (df_inv_all, "درصد_پایانی_امروز")]:
+                if src_df is not None and not src_df.empty and col_name in src_df.columns and "نماد" in src_df.columns:
+                    for _, sr in src_df[["نماد", col_name]].dropna(subset=[col_name]).iterrows():
+                        ns = normalize_symbol(sr["نماد"])
+                        if ns:
+                            close_pct_map[ns] = float(sr[col_name])
+            if df_tape is not None and not df_tape.empty and "درصد_پایانی_امروز_%" in df_tape.columns and "نماد" in df_tape.columns:
+                for _, sr in df_tape[["نماد", "درصد_پایانی_امروز_%"]].dropna(subset=["درصد_پایانی_امروز_%"]).iterrows():
+                    ns = normalize_symbol(sr["نماد"])
+                    if ns and ns not in close_pct_map:
+                        close_pct_map[ns] = float(sr["درصد_پایانی_امروز_%"])
+            p_stats = add_portfolio_sheet_to_workbook(
+                wb,
+                port_file,
+                jalali_today=jalali_today,
+                close_pct_map=close_pct_map if close_pct_map else None,
+                existing_workbook_path=output_path,
+                fetch_live_close_pct=False,
+            )
             print(f"شیت «پورتفوی من» از فایل {port_file.name} اضافه شد ({p_stats['ops_count']} تولیدی، {p_stats['inv_count']} هلدینگ).")
     except Exception as e:
         print(f"هشدار: افزودن شیت پورتفوی من با خطا مواجه شد: {e}")
@@ -2779,7 +2820,12 @@ def run_daily_update(offline: bool = False, reparse: bool = False, days_back: in
                 df_master["تعداد_سهام_تابلو"] = df_master["تعداد_سهام_تابلو_جدید"].fillna(df_master["تعداد_سهام_تابلو"])
             if "کد_گروه_بورس_جدید" in df_master.columns:
                 df_master["کد_گروه_بورس"] = df_master["کد_گروه_بورس_جدید"].fillna(df_master["کد_گروه_بورس"])
-            df_master = df_master.drop(columns=[c for c in ["نام_جدید", "قیمت_پایانی_جدید", "ارزش_معاملات_جدید", "EPS_تابلو_جدید", "کد_بازار_جدید", "تعداد_سهام_تابلو_جدید", "کد_گروه_بورس_جدید"] if c in df_master.columns])
+            if "درصد_پایانی_امروز_جدید" in df_master.columns:
+                if "درصد_پایانی_امروز" in df_master.columns:
+                    df_master["درصد_پایانی_امروز"] = df_master["درصد_پایانی_امروز_جدید"].fillna(df_master["درصد_پایانی_امروز"])
+                else:
+                    df_master["درصد_پایانی_امروز"] = df_master["درصد_پایانی_امروز_جدید"]
+            df_master = df_master.drop(columns=[c for c in ["نام_جدید", "قیمت_پایانی_جدید", "درصد_پایانی_امروز_جدید", "ارزش_معاملات_جدید", "EPS_تابلو_جدید", "کد_بازار_جدید", "تعداد_سهام_تابلو_جدید", "کد_گروه_بورس_جدید"] if c in df_master.columns])
 
         if not only_new:
             df_master = fetch_missing_codal_reports(df_master, refresh_all=refresh_all)
