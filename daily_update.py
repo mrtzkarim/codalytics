@@ -68,6 +68,12 @@ INDUSTRY_FX_BETA = {
 }
 BASE_MARKET_SYMBOLS = {"فوکا", "کسرا", "کطبس", "قچار", "غگلپا", "غیوان", "شپترو", "تکشا", "غپآذر", "ثتوسا", "ثنور", "بکام", "شسینا", "کصدف", "فلامی", "فتوسا", "قتربت", "بمیلا", "شگامرن", "خریخت", "ومشان", "ثپردیس", "قشیر"}
 UNADJUSTED_SPLITS = {"سصفها", "سهرمز", "غزنجان", "رپویا"}
+# نگاشت نمادهای TSETMC که در کدال با فاصله یا بدون کلاه (آ/ا) ثبت شده‌اند
+CODAL_SYMBOL_ALIASES = {
+    "نیروترانسفو": "نیرو ترانسفو",
+    "غپآذر": "غپاذر",
+}
+REVERSE_CODAL_ALIASES = {v: k for k, v in CODAL_SYMBOL_ALIASES.items()}
 
 HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36",
@@ -522,6 +528,50 @@ def fetch_codal_html_interim_rows(letter_url: str, session_obj=None) -> list:
         return cons_is + _fetch_sheet_rows(14) + _fetch_sheet_rows(15)
     return []
 
+def fetch_codal_html_monthly_rows(letter_url: str, session_obj=None) -> list:
+    """استخراج جدول‌های گزارش فعالیت ماهانه از صفحه HTML کدال (var datasource) برای شرکت‌هایی
+    مانند زراعت و دامپروری که فایل اکسل آن‌ها فریم‌ست خالی برمی‌گرداند."""
+    if not letter_url:
+        return []
+    s = session_obj or session
+    base = letter_url if str(letter_url).startswith("http") else urljoin("https://codal.ir", str(letter_url))
+    html_headers = {
+        "User-Agent": HEADERS["User-Agent"],
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        "Accept-Language": HEADERS["Accept-Language"],
+        "Referer": "https://codal.ir/",
+    }
+    for attempt in range(2):
+        try:
+            r = s.get(base, headers=html_headers, timeout=(15, 30))
+            if r.status_code != 200:
+                time.sleep(0.8)
+                continue
+            idx = r.text.find("var datasource = ")
+            if idx < 0:
+                if attempt == 0:
+                    time.sleep(1.0)
+                    continue
+                return []
+            ds, _ = json.JSONDecoder().raw_decode(r.text[idx + len("var datasource = "):])
+            out_rows = []
+            for sh in ds.get("sheets", []):
+                for tb in sh.get("tables", []):
+                    by_row = {}
+                    for c in tb.get("cells", []):
+                        by_row.setdefault(c.get("rowSequence"), []).append((c.get("columnSequence"), c.get("value")))
+                    for rk in sorted(by_row.keys()):
+                        vals = [str(v) if v is not None else "" for _, v in sorted(by_row[rk])]
+                        if any(norm(x) for x in vals):
+                            out_rows.append(vals)
+            return out_rows
+        except Exception:
+            if attempt == 0:
+                time.sleep(0.8)
+                continue
+            return []
+    return []
+
 def parse_monthly_rows(rows: list) -> dict:
     res = {
         "فروش_آبان_1405": np.nan, "فروش_تجمعی_1405": np.nan, "فروش_تجمعی_پارسال": np.nan,
@@ -559,7 +609,7 @@ def parse_monthly_rows(rows: list) -> dict:
         full_lbl = re.sub(r"\s+", "", " ".join(ne))
         all_nums = [to_num(x) for x in row if pd.notna(to_num(x)) and not _is_jalali_date_num(to_num(x))]
 
-        if any(k in first_cell for k in ["جمع فروش داخلی", "جمع فروش صادراتی", "جمع درآمد ارائه خدمات", "جمع برگشت از فروش"]):
+        if any(k in first_cell for k in ["جمع فروش داخلی", "جمع فروش صادراتی", "جمع درآمد ارائه خدمات", "جمع برگشت از فروش"]) or any(k in full_lbl for k in ["شرحخدماتیافروش", "درآمدشناساییشده", "درآمدمحققشده"]):
             seen_sales_sub = True
 
         # ردیف جمع کل فروش در جداول ماهانه کدال (بدون ستون تعداد)
@@ -581,6 +631,9 @@ def parse_monthly_rows(rows: list) -> dict:
                 elif all(abs(x) > 0 for x in all_nums[-3:]):
                     res["فروش_آبان_1405"], res["فروش_تجمعی_1405"], res["فروش_تجمعی_پارسال"] = all_nums[-3], all_nums[-2], all_nums[-1]
                     seen_sales_sub = False
+            elif seen_sales_sub and len(all_nums) == 2 and all_nums[1] > 0 and abs(all_nums[0] - all_nums[1]) <= max(100.0, abs(all_nums[1]) * 0.02):
+                res["فروش_آبان_1405"], res["فروش_تجمعی_1405"] = all_nums[0], all_nums[1]
+                seen_sales_sub = False
 
         # پرتفوی سرمایه‌گذاری‌ها: تفکیک دقیق بخش بورس/فرابورس، بازار پایه و غیربورسی (با جمع ردیف‌های جزئی در صورت صفر بودن ردیف جمع)
         if p_state == "init" and len(all_nums) == 0 and "سهامپذیرفتهشدهدربورسوفرابورس" in lbl and not lbl.startswith("جمع"):
@@ -762,14 +815,17 @@ def parse_interim_rows(rows: list) -> dict:
             all_v = [n for n in (to_num(x) for x in row) if pd.notna(n) and abs(n) < 1e11]
             if all_v:
                 res["سود_تغییر_ارزش_دوره"] = all_v[0]
-        if pd.isna(res["درآمد_عملیاتی_دوره"]) and any(k in lbl for k in ["درآمدهایعملیاتی", "فروشخالص", "درآمدعملیاتی"]) and len(valid) >= 2:
-            res["درآمد_عملیاتی_دوره"], res["درآمد_عملیاتی_پارسال"] = valid[0], valid[1]
-            if len(valid) >= 3 and valid[1] > 0 and valid[2] >= valid[1] * 0.95:
-                res["درآمد_عملیاتی_سال_قبل"] = valid[2]
-        if pd.isna(res["سود_عملیاتی_دوره"]) and any(k in lbl for k in ["سود(زیان)عملیاتی", "سودعملیاتی", "سود(زیان)فعالیتهایعملیاتی", "سودناشیازعملیات", "سود(زیان)عملیاتدرحالتداوم"]) and len(valid) >= 2:
-            res["سود_عملیاتی_دوره"], res["سود_عملیاتی_پارسال"] = valid[0], valid[1]
-        if pd.isna(res["سود_خالص_دوره"]) and any(k in lbl for k in ["سود(زیان)خالص", "سودخالص"]) and "سهم" not in lbl and len(valid) >= 2:
-            res["سود_خالص_دوره"], res["سود_خالص_پارسال"] = valid[0], valid[1]
+        if pd.isna(res["درآمد_عملیاتی_دوره"]) and (
+            (any(k in lbl for k in ["درآمدهایعملیاتی", "فروشخالص", "درآمدعملیاتی"]) and "بهایتمامشده" not in lbl)
+            or first_lbl in {"درآمدهایبیمهای", "جمعدرآمدهایبیمهای"}
+        ) and len(all_nums) >= 2 and all_nums[0] > 0:
+            res["درآمد_عملیاتی_دوره"], res["درآمد_عملیاتی_پارسال"] = all_nums[0], all_nums[1]
+            if len(all_nums) >= 3 and all_nums[1] > 0 and all_nums[2] >= all_nums[1] * 0.95:
+                res["درآمد_عملیاتی_سال_قبل"] = all_nums[2]
+        if pd.isna(res["سود_عملیاتی_دوره"]) and any(k in lbl for k in ["سود(زیان)عملیاتی", "سودعملیاتی", "سود(زیان)فعالیتهایعملیاتی", "سودناشیازعملیات", "سود(زیان)عملیاتدرحالتداوم"]) and len(all_nums) >= 2 and any(x != 0 for x in all_nums[:2]):
+            res["سود_عملیاتی_دوره"], res["سود_عملیاتی_پارسال"] = all_nums[0], all_nums[1]
+        if pd.isna(res["سود_خالص_دوره"]) and any(k in lbl for k in ["سود(زیان)خالص", "سودخالص"]) and "سهم" not in lbl and len(all_nums) >= 2 and any(x != 0 for x in all_nums[:2]):
+            res["سود_خالص_دوره"], res["سود_خالص_پارسال"] = all_nums[0], all_nums[1]
         if pd.isna(res["هزینه_مالی"]) and first_lbl in {"هزینههایمالی", "هزینهمالی", "جمعهزینههایمالی"} and valid:
             res["هزینه_مالی"] = abs(valid[0])
         if first_lbl in {"جمعداراییها", "مجموعداراییها"} and valid and valid[0] > 0:
@@ -895,12 +951,16 @@ def backfill_cache_metrics(df_all: pd.DataFrame, force_reparse: bool = False) ->
     if force_reparse:
         need = df_all
     else:
-        is_inv_s = df_all.apply(classify_industry, axis=1).eq("سرمایه‌گذاری")
+        inds_s = df_all.apply(classify_industry, axis=1)
+        is_inv_s = inds_s.eq("سرمایه‌گذاری")
+        is_fin_s = inds_s.isin(["بانکی", "بیمه و لیزینگ"])
         need = df_all[
-            df_all["سود_عملیاتی_دوره"].isna()
+            df_all["درآمد_عملیاتی_دوره"].isna()
+            | df_all["سود_عملیاتی_دوره"].isna()
             | df_all["سود_انباشته"].isna()
             | df_all["حقوق_مالکانه"].isna()
             | df_all["درصد_تقسیم_سود_واقعی"].isna()
+            | ((~is_inv_s) & (~is_fin_s) & df_all["فروش_تجمعی_1405"].isna())
             | (
                 is_inv_s
                 & (
@@ -952,11 +1012,18 @@ def backfill_cache_metrics(df_all: pd.DataFrame, force_reparse: bool = False) ->
                     df_all.at[idx, k] = np.nan
     return df_all
 
-def _fetch_one_codal_missing(sym: str, need_i: bool, need_m: bool, is_inv: bool, direct_i=None, direct_m=None) -> dict:
+def _fetch_one_codal_missing(sym: str, need_i: bool, need_m: bool, is_inv: bool, direct_i=None, direct_m=None, session_obj=None) -> dict:
     out = {"sym": sym, "updates": {}}
-    s_loc = requests.Session()
-    s_loc.trust_env = False
-    s_loc.headers.update(HEADERS)
+    if session_obj is not None:
+        s_loc = session_obj
+    else:
+        s_loc = requests.Session()
+        s_loc.trust_env = False
+        s_loc.headers.update(HEADERS)
+        try:
+            s_loc.get("https://codal.ir/", timeout=(10, 15))
+        except Exception:
+            pass
     safe_sym = re.sub(r"[^\w\-]", "_", norm(sym))
 
     def _download_and_parse(excel_url: str, title: str, is_monthly: bool, letter_url: str = "") -> bool:
@@ -970,14 +1037,26 @@ def _fetch_one_codal_missing(sym: str, need_i: bool, need_m: bool, is_inv: bool,
                     with open(bin_path, "wb") as f:
                         f.write(resp.content)
                     rows = extract_rows_from_bin(bin_path)
-            if not rows and (not is_monthly) and letter_url:
-                rows = fetch_codal_html_interim_rows(letter_url, session_obj=s_loc)
+            if not rows and letter_url:
+                rows = fetch_codal_html_monthly_rows(letter_url, session_obj=s_loc) if is_monthly else fetch_codal_html_interim_rows(letter_url, session_obj=s_loc)
                 if rows:
                     with open(bin_path, "wb") as f:
                         f.write(b"CODAL_ROWS_JSON:" + json.dumps(rows, ensure_ascii=False).encode("utf-8"))
             if not rows:
                 return False
             parsed = parse_monthly_rows(rows) if is_monthly else parse_interim_rows(rows)
+            # اگر فایل اکسل صورت مالی فاقد شیت سود و زیان بود (مثل فجام)، از نسخه HTML تکمیل شود
+            if (not is_monthly) and pd.isna(parsed.get("درآمد_عملیاتی_دوره")) and letter_url:
+                html_rows = fetch_codal_html_interim_rows(letter_url, session_obj=s_loc)
+                if html_rows:
+                    parsed_h = parse_interim_rows(html_rows)
+                    if pd.notna(parsed_h.get("درآمد_عملیاتی_دوره")):
+                        rows = html_rows + rows
+                        with open(bin_path, "wb") as f:
+                            f.write(b"CODAL_ROWS_JSON:" + json.dumps(rows, ensure_ascii=False).encode("utf-8"))
+                        for k, v in parsed_h.items():
+                            if pd.isna(parsed.get(k)) and pd.notna(v):
+                                parsed[k] = v
             is_valid = (
                 (pd.notna(parsed.get("ارزش_بازار_پرتفوی")) or pd.notna(parsed.get("فروش_آبان_1405")) or pd.notna(parsed.get("بهای_تمام_شده_غیربورسی")))
                 if is_monthly
@@ -997,28 +1076,32 @@ def _fetch_one_codal_missing(sym: str, need_i: bool, need_m: bool, is_inv: bool,
 
     def _query_and_download(letter_type: int, is_monthly: bool):
         try:
-            r = None
-            for attempt in range(3):
-                time.sleep(random.uniform(0.6, 1.1))
-                r = s_loc.get(
-                    "https://search.codal.ir/api/search/v2/q",
-                    params={"Symbol": sym, "LetterType": letter_type, "Mains": "true", "PageNumber": 1, "Audited": "true", "NotAudited": "true"},
-                    timeout=(12, 25),
-                )
-                if r.status_code == 429:
-                    time.sleep(10 * (attempt + 1))
-                    continue
-                break
-            if r is None or r.status_code != 200:
+            q_cands = [CODAL_SYMBOL_ALIASES.get(sym, sym)]
+            if "آ" in q_cands[0]:
+                q_cands.append(q_cands[0].replace("آ", "ا"))
+            letters = []
+            for q_sym in q_cands:
+                r = None
+                for attempt in range(3):
+                    time.sleep(random.uniform(0.6, 1.1))
+                    r = s_loc.get(
+                        "https://search.codal.ir/api/search/v2/q",
+                        params={"Symbol": q_sym, "LetterType": letter_type, "Mains": "true", "PageNumber": 1, "Audited": "true", "NotAudited": "true"},
+                        timeout=(12, 25),
+                    )
+                    if r.status_code == 429:
+                        time.sleep(10 * (attempt + 1))
+                        continue
+                    break
+                if r is not None and r.status_code == 200:
+                    letters = r.json().get("Letters", [])
+                    if letters:
+                        break
+            if not letters:
                 return
-            letters = r.json().get("Letters", [])
-            if is_monthly:
-                cands = [it for it in letters if it.get("HasExcel") and it.get("ExcelUrl")]
-                cands.sort(key=lambda it: _report_priority(it.get("Title", ""), True), reverse=True)
-            else:
-                cands = [it for it in letters if (it.get("HasExcel") and it.get("ExcelUrl")) or (it.get("HasHtml") and it.get("Url"))]
-                cands.sort(key=lambda it: _report_priority(it.get("Title", ""), False), reverse=True)
-            for it in cands[:(5 if not is_monthly else 2)]:
+            cands = [it for it in letters if (it.get("HasExcel") and it.get("ExcelUrl")) or (it.get("HasHtml") and it.get("Url"))]
+            cands.sort(key=lambda it: _report_priority(it.get("Title", ""), is_monthly), reverse=True)
+            for it in cands[:(5 if not is_monthly else 3)]:
                 if _download_and_parse(it.get("ExcelUrl") or "", it.get("Title", ""), is_monthly, letter_url=it.get("Url") or ""):
                     return
         except Exception:
@@ -2713,7 +2796,8 @@ def run_daily_update(offline: bool = False, reparse: bool = False, days_back: in
         recent_letters = fetch_all_recent_codal(from_d, to_d)
 
         for item in reversed(recent_letters):
-            tno, sym, title, excel_rel, letter_rel = str(item.get("TracingNo")), norm(item.get("Symbol")), norm(item.get("Title")), item.get("ExcelUrl") or "", item.get("Url") or ""
+            tno, raw_sym, title, excel_rel, letter_rel = str(item.get("TracingNo")), norm(item.get("Symbol")), norm(item.get("Title")), item.get("ExcelUrl") or "", item.get("Url") or ""
+            sym = REVERSE_CODAL_ALIASES.get(raw_sym, raw_sym)
             if not sym or (not excel_rel and not letter_rel) or tno in seen_tracing or sym not in df_master["نماد"].values:
                 continue
             is_m = ("گزارش فعالیت ماهانه" in title) or ("صورت وضعیت پرتفوی" in title)
@@ -2737,8 +2821,8 @@ def run_daily_update(offline: bool = False, reparse: bool = False, days_back: in
                         with open(bin_path, "wb") as f:
                             f.write(resp.content)
                         rows = extract_rows_from_bin(bin_path)
-                if not rows and is_i and letter_rel:
-                    rows = fetch_codal_html_interim_rows(letter_rel, session_obj=session)
+                if not rows and letter_rel:
+                    rows = fetch_codal_html_monthly_rows(letter_rel, session_obj=session) if is_m else fetch_codal_html_interim_rows(letter_rel, session_obj=session)
                     if rows:
                         with open(bin_path, "wb") as f:
                             f.write(b"CODAL_ROWS_JSON:" + json.dumps(rows, ensure_ascii=False).encode("utf-8"))
