@@ -110,6 +110,32 @@ def _extract_jalali_ym(title) -> tuple:
         return (np.nan, np.nan)
     return (int(m.group(1)), int(m.group(2)))
 
+def _report_priority(title: str, is_monthly: bool) -> tuple:
+    t = norm(title)
+    ym = _extract_jalali_ym(t)
+    ym_key = (int(ym[0]), int(ym[1])) if (pd.notna(ym[0]) and pd.notna(ym[1])) else (0, 0)
+    is_amend = 1 if "اصلاحیه" in t else 0
+    if is_monthly:
+        return (ym_key, is_amend)
+    is_aud = 1 if "حسابرسی شده" in t else 0
+    is_solo = 0 if "تلفیقی" in t else 1
+    return (ym_key, is_aud, is_amend, is_solo)
+
+def _should_replace_report(new_title: str, old_title: str, is_monthly: bool) -> bool:
+    new_ym = _extract_jalali_ym(new_title)
+    if pd.isna(new_ym[0]) or pd.isna(new_ym[1]):
+        return False
+    old_ym = _extract_jalali_ym(old_title)
+    if pd.isna(old_ym[0]) or pd.isna(old_ym[1]):
+        return True
+    new_key = (int(new_ym[0]), int(new_ym[1]))
+    old_key = (int(old_ym[0]), int(old_ym[1]))
+    if new_key < old_key:
+        return False
+    if new_key > old_key:
+        return True
+    return _report_priority(new_title, is_monthly) >= _report_priority(old_title, is_monthly)
+
 def gregorian_to_jalali(gy: int, gm: int, gd: int) -> str:
     g_d_m = [0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334]
     gy2 = gy + 1 if gm > 2 else gy
@@ -717,15 +743,21 @@ def parse_interim_rows(rows: list) -> dict:
         "جمع_دارایی": np.nan, "سود_تغییر_ارزش_دوره": np.nan, "حقوق_مالکانه_شرکت_اصلی": np.nan,
     }
     seen_nci_sec = False
+    has_nci_is = False
+    eps_basic = np.nan
+    eps_net = np.nan
     sec_tot_assets = np.nan
     for row_i, row in enumerate(rows):
         ne = [norm(x) for x in row if norm(x)]
         if not ne: continue
         first_lbl = re.sub(r"\s+", "", ne[0])
         lbl = re.sub(r"\s+", "", " ".join(ne[:2]))
-        valid = [n for n in (to_num(x) for x in row) if pd.notna(n) and n != 0 and abs(n) < 1e11]
+        all_nums = [n for n in (to_num(x) for x in row) if pd.notna(n) and abs(n) < 1e11]
+        valid = [n for n in all_nums if n != 0]
         if "فاقدحقکنترل" in first_lbl:
             seen_nci_sec = True
+        if row_i < 80 and ("فاقدحقکنترل" in first_lbl or "سهممنافعفاقد" in lbl) and any(abs(x) > 0 for x in all_nums[:2]):
+            has_nci_is = True
         if pd.isna(res["سود_تغییر_ارزش_دوره"]) and "تغییرارزشسرمایهگذاری" in first_lbl and row_i < 160:
             all_v = [n for n in (to_num(x) for x in row) if pd.notna(n) and abs(n) < 1e11]
             if all_v:
@@ -754,8 +786,10 @@ def parse_interim_rows(rows: list) -> dict:
             res["جریان_نقد_عملیاتی"] = valid[0]
         if pd.isna(res["سود_غیرتکرارشونده"]) and "تعدیلذخیرهکاهش" in lbl and valid:
             res["سود_غیرتکرارشونده"] = valid[0]
-        if pd.isna(res["EPS_دوره_گزارش"]) and any(k in lbl for k in ["سود(زیان)پایههرسهم", "سودپایههرسهم", "سود(زیان)خالصهرسهم", "سودخالصهرسهم", "سودهرسهم"]) and valid:
-            res["EPS_دوره_گزارش"] = valid[0]
+        if pd.isna(eps_net) and any(k in lbl for k in ["سود(زیان)خالصهرسهم", "سودخالصهرسهم"]) and all_nums and all_nums[0] != 0:
+            eps_net = all_nums[0]
+        elif pd.isna(eps_basic) and any(k in lbl for k in ["سود(زیان)پایههرسهم", "سودپایههرسهم", "سودهرسهم"]) and all_nums and all_nums[0] != 0:
+            eps_basic = all_nums[0]
         if pd.isna(res["سرمایه_میلیون_ریال"]) and (
             first_lbl in {"سرمایه", "سرمایه-میلیونریال", "سرمایه(میلیونریال)", "سرمایهثبتشده"}
             or (
@@ -788,6 +822,12 @@ def parse_interim_rows(rows: list) -> dict:
                     res["درصد_تقسیم_سود_واقعی"] = round(min((prev_div / prev_net) * 100.0, 100.0), 1)
                 elif pd.notna(prop_pct) and 0 < prop_pct <= 100:
                     res["درصد_تقسیم_سود_واقعی"] = round(float(prop_pct), 1)
+    # در صورت‌های مالی تلفیقی با منافع فاقد حق کنترل، EPS پایه (سهم شرکت اصلی) ارجح است؛
+    # در صورت‌های مالی شرکت اصلی (بدون NCI)، «سود خالص هر سهم» بر مبنای سرمایه پایان دوره دقیق‌تر است و خطای ردیف صفر را حذف می‌کند.
+    if has_nci_is:
+        res["EPS_دوره_گزارش"] = eps_basic if pd.notna(eps_basic) else eps_net
+    else:
+        res["EPS_دوره_گزارش"] = eps_net if pd.notna(eps_net) else eps_basic
     return res
 
 def compute_nav_per_share(row) -> float:
@@ -974,16 +1014,10 @@ def _fetch_one_codal_missing(sym: str, need_i: bool, need_m: bool, is_inv: bool,
             letters = r.json().get("Letters", [])
             if is_monthly:
                 cands = [it for it in letters if it.get("HasExcel") and it.get("ExcelUrl")]
+                cands.sort(key=lambda it: _report_priority(it.get("Title", ""), True), reverse=True)
             else:
                 cands = [it for it in letters if (it.get("HasExcel") and it.get("ExcelUrl")) or (it.get("HasHtml") and it.get("Url"))]
-                def _interim_priority(it):
-                    t = norm(it.get("Title", ""))
-                    ym = _extract_jalali_ym(t)
-                    ym_key = (int(ym[0]), int(ym[1])) if (pd.notna(ym[0]) and pd.notna(ym[1])) else (0, 0)
-                    is_aud = 1 if "حسابرسی شده" in t else 0
-                    is_solo = 0 if "تلفیقی" in t else 1
-                    return (ym_key, is_aud, is_solo)
-                cands.sort(key=_interim_priority, reverse=True)
+                cands.sort(key=lambda it: _report_priority(it.get("Title", ""), False), reverse=True)
             for it in cands[:(5 if not is_monthly else 2)]:
                 if _download_and_parse(it.get("ExcelUrl") or "", it.get("Title", ""), is_monthly, letter_url=it.get("Url") or ""):
                     return
@@ -1885,6 +1919,12 @@ def export_top30_ranking(df_all: pd.DataFrame, updated_syms: list, df_tape: pd.D
     else:
         board_cap = np.full(len(df_calc), np.nan)
 
+    # اصلاح خطای واحد سرمایه در برخی فایل‌های کدال که به‌جای میلیون ریال به ریال درج شده است (نسبت ≈ ۱۰۰۰)
+    raw_cap = np.where(
+        pd.notna(raw_cap) & pd.notna(board_cap) & ((raw_cap / board_cap) >= 500.0) & ((raw_cap / board_cap) <= 2000.0),
+        raw_cap / 1000.0,
+        raw_cap,
+    )
     raw_matches_board = pd.notna(raw_cap) & pd.notna(board_cap) & ((raw_cap / board_cap) >= 0.74) & ((raw_cap / board_cap) <= 1.35)
     cap_ratio = raw_cap / implied_cap
     codal_cap = np.where(raw_matches_board, raw_cap, np.where(pd.notna(implied_cap) & ((cap_ratio < 0.70) | (cap_ratio > 1.45) | pd.isna(raw_cap)), implied_cap, raw_cap))
@@ -1991,13 +2031,21 @@ def export_top30_ranking(df_all: pd.DataFrame, updated_syms: list, df_tape: pd.D
         ops["EPS_دوره_گزارش"] * ops["ضریب_تعدیل_سرمایه"],
         np.nan,
     )
+    is_cons_stmt = ops["عنوان_صورت_مالی"].astype(str).str.contains("تلفیقی", na=False).to_numpy(dtype=bool)
+    # در صورت مالی شرکت اصلی (غیرتلفیقی)، EPS باید منطبق با سود خالص تقسیم بر سرمایه فعلی باشد؛
+    # فقط در صورت مالی تلفیقی، کمتر بودن EPS گزارش‌شده نشانه کسر سهم منافع فاقد حق کنترل است.
+    rep_matches_net = pd.notna(eps_from_rep) & pd.notna(eps_from_net) & (eps_from_net > 0) & ((eps_from_rep / np.where(eps_from_net > 0, eps_from_net, np.nan)) >= 0.85) & ((eps_from_rep / np.where(eps_from_net > 0, eps_from_net, np.nan)) <= 1.20)
     eps_period_eff = np.where(
         has_heavy_non_rec,
         eps_from_net,
         np.where(
-            pd.notna(eps_from_rep) & pd.notna(eps_from_net),
+            is_cons_stmt & pd.notna(eps_from_rep) & pd.notna(eps_from_net),
             np.minimum(eps_from_rep, eps_from_net),
-            np.where(pd.notna(eps_from_rep), eps_from_rep, eps_from_net),
+            np.where(
+                pd.notna(eps_from_net) & (~rep_matches_net),
+                eps_from_net,
+                np.where(pd.notna(eps_from_rep) & pd.notna(eps_from_net), np.minimum(eps_from_rep, eps_from_net), np.where(pd.notna(eps_from_rep), eps_from_rep, eps_from_net)),
+            ),
         ),
     )
     profitable = valid_period & has_price & (ops["سود_خالص_دوره"] > 0) & pd.notna(eps_period_eff) & (eps_period_eff > 0) & (~ops["نماد"].isin(UNADJUSTED_SPLITS))
@@ -2081,9 +2129,28 @@ def export_top30_ranking(df_all: pd.DataFrame, updated_syms: list, df_tape: pd.D
         f_cum_cur + monthly_rate * (12.0 - m_elapsed),
         np.nan,
     )
+    # تطبیق مقیاس در صورت مالی تلفیقی که فروش ماهانه فقط مربوط به شرکت اصلی است (مثل کاوان/غصینو/پارتا/عالیس)
+    scope_mismatch = (
+        is_cons_stmt
+        & (d_i_arr < 12.0)
+        & valid_diff
+        & (diff_m >= 0.0)
+        & ((d_i_arr + diff_m) <= 12.0)
+        & (rev_cur_arr > 0)
+        & (f_cum_cur > 0)
+        & (f_cum_cur < 0.75 * rev_cur_arr)
+    )
+    est_standalone_int = np.where(scope_mismatch & (m_elapsed > 0), f_cum_cur * (d_i_arr / np.where(m_elapsed > 0, m_elapsed, np.nan)), np.nan)
+    cons_scale = np.where(
+        scope_mismatch & pd.notna(est_standalone_int) & (est_standalone_int > 0),
+        np.clip(rev_cur_arr / np.where(est_standalone_int > 0, est_standalone_int, np.nan), 1.0, 5.0),
+        1.0,
+    )
+    rev_runrate_eff = np.where(pd.notna(rev_runrate), rev_runrate * cons_scale, np.nan)
 
     # ب) برآورد فروش سالانه فصلی‌زدایی‌شده با نسبت فروش تجمعی امسال به مشابه پارسال (و پایه دقیق کل سال قبل در صورت وجود)
-    yoy_sales_ratio = np.where((f_cum_cur > 0) & (f_cum_prv > 0) & pd.notna(sg_arr), np.clip(f_cum_cur / f_cum_prv_pos, 0.40, 2.50), np.nan)
+    raw_yoy_ratio = np.where((f_cum_cur > 0) & (f_cum_prv > 0) & pd.notna(sg_arr), f_cum_cur / f_cum_prv_pos, np.nan)
+    yoy_sales_ratio = np.where(pd.notna(raw_yoy_ratio), np.clip(raw_yoy_ratio, 0.30, 8.0), np.nan)
     rev_yoy = np.where(
         (~is_fin.to_numpy(dtype=bool)) & pd.notna(yoy_sales_ratio) & (d_i_arr == 12.0) & (rev_cur_arr > 0),
         rev_cur_arr * yoy_sales_ratio,
@@ -2098,11 +2165,35 @@ def export_top30_ranking(df_all: pd.DataFrame, updated_syms: list, df_tape: pd.D
         ),
     )
 
-    # ترکیب دو برآورد فروش و کنترل تطابق واحد (جلوگیری از خطای ریال/میلیون‌ریال)
+    # کنترل منطقی برآورد YoY: فروش کل سال هرگز نمی‌تواند کمتر از فروش تحقق‌یافته فعلی باشد؛
+    # در شرکت‌های با جهش ساختاری ظرفیت یا پایه نامتجانس پارسال (نسبت > ۳.۵ برابر یا افت شدید نسبت به Run-Rate)، برآورد Run-Rate مبنای اصلی است،
+    # اما فصلی‌بودن طبیعی نیمه دوم سال (با نسبت YoY معقول) در ماه‌های ابتدایی و میانی سال حفظ می‌شود.
+    yoy_below_realized = (~scope_mismatch) & (f_cum_cur > 0) & pd.notna(m_elapsed) & (
+        np.where(m_elapsed < 12.0, rev_yoy <= f_cum_cur, rev_yoy < f_cum_cur * 0.98)
+    )
+    rev_rr_pos = np.where(rev_runrate_eff > 0, rev_runrate_eff, np.nan)
+    yoy_ratio_to_rr = np.where(pd.notna(rev_yoy) & pd.notna(rev_rr_pos), rev_yoy / rev_rr_pos, np.nan)
+    yoy_divergent = pd.notna(yoy_ratio_to_rr) & (
+        ((m_elapsed >= 5.0) & (yoy_ratio_to_rr < 0.65))
+        | ((m_elapsed >= 10.0) & (yoy_ratio_to_rr > 1.80))
+    )
+    yoy_regime_shift = pd.notna(raw_yoy_ratio) & ((raw_yoy_ratio > 3.50) | (raw_yoy_ratio < 0.30))
+    rev_yoy_valid = np.where(
+        pd.notna(rev_yoy) & (~yoy_below_realized) & (~(pd.notna(rev_runrate_eff) & (yoy_divergent | yoy_regime_shift))),
+        rev_yoy,
+        np.nan,
+    )
+
+    # ترکیب پویای Run-Rate و YoY بر اساس تعداد ماه‌های سپری‌شده از سال مالی + کنترل تطابق واحد
+    w_rr = np.where(
+        m_elapsed >= 12.0, 1.00,
+        np.where(m_elapsed >= 9.0, 0.85,
+        np.where(m_elapsed >= 5.0, 0.65, 0.50)),
+    )
     fwd_rev_raw = np.where(
-        pd.notna(rev_runrate) & pd.notna(rev_yoy),
-        0.55 * rev_runrate + 0.45 * rev_yoy,
-        np.where(pd.notna(rev_runrate), rev_runrate, rev_yoy),
+        pd.notna(rev_runrate_eff) & pd.notna(rev_yoy_valid),
+        w_rr * rev_runrate_eff + (1.0 - w_rr) * rev_yoy_valid,
+        np.where(pd.notna(rev_runrate_eff), rev_runrate_eff, rev_yoy_valid),
     )
     rev_scale_ok = pd.notna(fwd_rev_raw) & pd.notna(ann_rev_pos) & ((fwd_rev_raw / ann_rev_pos) >= 0.35) & ((fwd_rev_raw / ann_rev_pos) <= 3.0)
     fwd_rev = np.where(rev_scale_ok, fwd_rev_raw, np.nan)
@@ -2118,7 +2209,7 @@ def export_top30_ranking(df_all: pd.DataFrame, updated_syms: list, df_tape: pd.D
     blended_net_m = np.where(pd.notna(curr_net_m) & pd.notna(prev_net_m), w_curr_m * curr_net_m + (1.0 - w_curr_m) * prev_net_m, curr_net_m)
     fwd_net_m = np.where(pd.notna(blended_net_m), np.clip(blended_net_m * qual_adj, 0.01, 0.75), np.nan)
     minority_factor = np.where(
-        pd.notna(eps_from_rep) & pd.notna(eps_from_net) & (eps_from_net > 0),
+        is_cons_stmt & pd.notna(eps_from_rep) & pd.notna(eps_from_net) & (eps_from_net > 0),
         np.clip(eps_from_rep / np.where(eps_from_net > 0, eps_from_net, np.nan), 0.30, 1.0),
         1.0,
     )
@@ -2135,8 +2226,9 @@ def export_top30_ranking(df_all: pd.DataFrame, updated_syms: list, df_tape: pd.D
     has_ttm_e = pd.notna(eps_ttm_yoy) & (eps_ttm_yoy > 0)
     has_lin_e = pd.notna(eps_linear) & (eps_linear > 0)
     is_12m_fresh_sales = (d_i_arr == 12.0) & valid_diff & (diff_m >= 2.0)
+    is_6m_step_change = (d_i_arr == 6.0) & post_int_ok & pd.notna(fwd_rev) & pd.notna(ann_rev_pos) & (np.abs((fwd_rev / ann_rev_pos) - 1.0) >= 0.30)
 
-    w_rev = np.where(d_i_arr == 3.0, 0.50, np.where(d_i_arr == 6.0, 0.75, np.where(d_i_arr == 9.0, 0.60, np.where(is_12m_fresh_sales, 0.85, 0.50))))
+    w_rev = np.where(d_i_arr == 3.0, 0.50, np.where(d_i_arr == 6.0, np.where(is_6m_step_change, 0.85, 0.75), np.where(d_i_arr == 9.0, 0.65, np.where(is_12m_fresh_sales, 0.85, 0.50))))
     w_ttm = np.where(
         has_rev_e,
         np.where(d_i_arr == 3.0, 0.35, 0.0),
@@ -2144,7 +2236,7 @@ def export_top30_ranking(df_all: pd.DataFrame, updated_syms: list, df_tape: pd.D
     )
     w_lin = np.where(
         has_rev_e,
-        np.where(d_i_arr == 3.0, 0.15, np.where(d_i_arr == 6.0, 0.25, np.where(d_i_arr == 9.0, 0.40, np.where(is_12m_fresh_sales, 0.15, 0.50)))),
+        np.where(d_i_arr == 3.0, 0.15, np.where(d_i_arr == 6.0, np.where(is_6m_step_change, 0.15, 0.25), np.where(d_i_arr == 9.0, 0.35, np.where(is_12m_fresh_sales, 0.15, 0.50)))),
         np.where(d_i_arr == 3.0, 0.45, np.where(d_i_arr == 6.0, 0.55, np.where(d_i_arr == 9.0, 0.75, 0.80))),
     )
 
@@ -2620,13 +2712,19 @@ def run_daily_update(offline: bool = False, reparse: bool = False, days_back: in
         print(f"بررسی اطلاعیه‌های جدید کدال از {from_d} تا {to_d}...")
         recent_letters = fetch_all_recent_codal(from_d, to_d)
 
-        for item in recent_letters:
+        for item in reversed(recent_letters):
             tno, sym, title, excel_rel, letter_rel = str(item.get("TracingNo")), norm(item.get("Symbol")), norm(item.get("Title")), item.get("ExcelUrl") or "", item.get("Url") or ""
             if not sym or (not excel_rel and not letter_rel) or tno in seen_tracing or sym not in df_master["نماد"].values:
                 continue
             is_m = ("گزارش فعالیت ماهانه" in title) or ("صورت وضعیت پرتفوی" in title)
             is_i = any(k in title for k in ["صورت‌های مالی", "صورتهای مالی", "میاندوره‌ای"])
             if not (is_m or is_i):
+                continue
+
+            idx = df_master.index[df_master["نماد"] == sym][0]
+            old_title = str(df_master.at[idx, "عنوان_ماهانه" if is_m else "عنوان_صورت_مالی"] or "")
+            if not _should_replace_report(title, old_title, is_m):
+                seen_tracing.add(tno)
                 continue
 
             safe_sym = re.sub(r"[^\w\-]", "_", sym)
