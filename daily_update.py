@@ -1166,7 +1166,10 @@ def _load_local_codal_links() -> tuple[dict, dict]:
     return links_m, links_i
 
 def fetch_missing_codal_reports(df_all: pd.DataFrame, refresh_all: bool = False) -> pd.DataFrame:
-    is_base = np.where(df_all["کد_بازار"].notna(), ~df_all["کد_بازار"].isin([1.0, 2.0]), df_all["نماد"].isin(BASE_MARKET_SYMBOLS))
+    is_base = (
+        (df_all["کد_بازار"].notna() & (~df_all["کد_بازار"].isin([1.0, 2.0])))
+        | df_all["نماد"].isin(BASE_MARKET_SYMBOLS)
+    )
     inds = df_all.apply(classify_industry, axis=1)
     links_m, links_i = _load_local_codal_links()
     tasks = []
@@ -1339,7 +1342,7 @@ def save_final_workbook(df_ops_top: pd.DataFrame, df_inv_all: pd.DataFrame, df_o
     h1_tape = ["سرانه_خرید_میلیون", "قدرت_خریدار_حقیقی", "خالص_ورود_پول_میلیارد", "نسبت_حجم_به_ماهانه", "امتیاز_تاییدیه_۴گانه", "وضعیت_تابلوخوانی"]
     h1 = ["رتبه", "نماد", "نام", "صنعت", "ارزش_بازار_همت", "قیمت_پایانی", "سقف_خرید_مجاز", "فاصله_تا_سقف_%", "EPS_Forward", "EPS_دستی", "Forward_PE", "Forward_DPS", "Forward_PD", "بازده_نقدی_%", "ارزش_منصفانه_پایه", "کف_بدبینانه", "پتانسیل_رشد_%", "ریسک_افت_%", "RR", "شتاب_فروش", "وضعیت_گزارش", "روش_برآورد_EPS", "اطمینان_برآورد", "امتیاز_کل"] + h1_tape
     w1 = {
-        "رتبه": 7, "نماد": 10, "نام": 22, "صنعت": 14, "ارزش_بازار_همت": 11, "قیمت_پایانی": 11, "سقف_خرید_مجاز": 12, "فاصله_تا_سقف_%": 11, "EPS_Forward": 11, "EPS_دستی": 11, "Forward_PE": 10, "Forward_DPS": 11, "Forward_PD": 10, "بازده_نقدی_%": 10, "ارزش_منصفانه_پایه": 12, "کف_بدبینانه": 11, "پتانسیل_رشد_%": 11, "ریسک_افت_%": 10, "RR": 9, "شتاب_فروش": 13, "وضعیت_گزارش": 16, "روش_برآورد_EPS": 24, "اطمینان_برآورد": 12, "امتیاز_کل": 10,
+        "رتبه": 7, "نماد": 10, "نام": 22, "صنعت": 14, "ارزش_بازار_همت": 11, "قیمت_پایانی": 11, "سقف_خرید_مجاز": 12, "فاصله_تا_سقف_%": 11, "EPS_Forward": 11, "EPS_دستی": 11, "Forward_PE": 10, "Forward_DPS": 11, "Forward_PD": 10, "بازده_نقدی_%": 10, "ارزش_منصفانه_پایه": 12, "کف_بدبینانه": 11, "پتانسیل_رشد_%": 11, "ریسک_افت_%": 10, "RR": 9, "شتاب_فروش": 16, "وضعیت_گزارش": 16, "روش_برآورد_EPS": 24, "اطمینان_برآورد": 12, "امتیاز_کل": 10,
         "سرانه_خرید_میلیون": 13, "سرانه_فروش_میلیون": 13, "قدرت_خریدار_حقیقی": 13, "خالص_ورود_پول_میلیارد": 14, "نسبت_حجم_به_ماهانه": 13, "جایگاه_قیمتی_%": 12, "امتیاز_تاییدیه_۴گانه": 13, "وضعیت_تابلوخوانی": 22, "هشدار_تله_گاوی": 22,
     }
     h1_hidden = {"Forward_DPS", "کف_بدبینانه", "پتانسیل_رشد_%", "ریسک_افت_%", "وضعیت_گزارش", "سقف_خرید_مجاز", "ارزش_منصفانه_پایه", "روش_برآورد_EPS", "اطمینان_برآورد"}
@@ -1673,7 +1676,7 @@ def save_final_workbook(df_ops_top: pd.DataFrame, df_inv_all: pd.DataFrame, df_o
     ] + h5_tape
     w5 = {
         **w1, "صنعت": 15, "طول_دوره_ماه": 10, "درصد_تقسیم_سود_%": 12, "P_B": 9, "P_S": 9,
-        "ROE_%": 10, "حاشیه_سود_عملیاتی_%": 12, "کیفیت_سود": 10, "رشد_فروش_ماهانه_%": 12, "شتاب_فروش_%": 13,
+        "ROE_%": 10, "حاشیه_سود_عملیاتی_%": 12, "کیفیت_سود": 10, "رشد_فروش_ماهانه_%": 12, "شتاب_فروش_%": 16,
         "رشد_درآمد_عملیاتی_%": 12, "رشد_سود_خالص_%": 11, "نسبت_انباشته_به_سرمایه_%": 13,
         "هشدار_بنیادی": 18, "امتیاز_حسابرسی": 10, "امتیاز_تقسیم_سود": 12, "درجه_بندی": 10, "وضعیت_فیلتر": 12,
         "تخفیف_به_صنعت_%": 12, "روش_برآورد_EPS": 24, "اطمینان_برآورد": 12,
@@ -2065,7 +2068,10 @@ def export_top30_ranking(df_all: pd.DataFrame, updated_syms: list, df_tape: pd.D
         np.nan,
     )
 
-    is_base = np.where(df_calc["کد_بازار"].notna(), ~df_calc["کد_بازار"].isin([1.0, 2.0]), df_calc["نماد"].isin(BASE_MARKET_SYMBOLS)) if "کد_بازار" in df_calc.columns else df_calc["نماد"].isin(BASE_MARKET_SYMBOLS)
+    is_base = (
+        ((df_calc["کد_بازار"].notna() & (~df_calc["کد_بازار"].isin([1.0, 2.0]))) if "کد_بازار" in df_calc.columns else False)
+        | df_calc["نماد"].isin(BASE_MARKET_SYMBOLS)
+    )
     is_fund = df_calc.apply(lambda r: is_fund_symbol(r.get("نماد", ""), r.get("نام", ""), r.get("کد_گروه_بورس", "")), axis=1).values
     base_pool = df_calc[(~is_base) & (~is_fund)].copy()
 
@@ -2173,7 +2179,9 @@ def export_top30_ranking(df_all: pd.DataFrame, updated_syms: list, df_tape: pd.D
         ),
     )
     profitable = valid_period & has_price & (ops["سود_خالص_دوره"] > 0) & pd.notna(eps_period_eff) & (eps_period_eff > 0) & (~ops["نماد"].isin(UNADJUSTED_SPLITS))
-    qual_adj = np.where((~is_fin) & ops["کیفیت_سود"].notna() & (ops["کیفیت_سود"] < 0.60), np.clip(ops["کیفیت_سود"] / 0.75, 0.35, 1.0), 1.0)
+    # کیفیت سود به‌صورت مستقل در ستون «کیفیت سود»، «امتیاز کیفیت» (وزن ۱۲٪)، «هشدار بنیادی» و «وضعیت فیلتر» اعمال می‌شود؛
+    # کاهش مصنوعی EPS بر مبنای OCF میاندوره‌ای باعث تورم کاذب Forward P/E (تا ۳ برابر) می‌شد و حذف شد.
+    qual_adj = np.ones(len(ops), dtype=float)
     mom_adj = np.where(ops["شتاب_فروش_%"].notna(), 1.0 + np.clip(ops["شتاب_فروش_%"] / 100.0, -0.25, 0.35) * 0.25, 1.0)
 
     # استخراج دقیق تعداد ماه‌های سپری‌شده از سال مالی در گزارش فروش ماهانه (پشتیبانی از همه سال‌های مالی)
@@ -2197,18 +2205,17 @@ def export_top30_ranking(df_all: pd.DataFrame, updated_syms: list, df_tape: pd.D
     yoy_net_g = np.where((eff_net_period > 0) & (net_prv_arr > 0), (eff_net_period - net_prv_pos) / net_prv_pos, np.nan)
     sg_arr = ops["رشد_فروش_ماهانه_%"].to_numpy(dtype=float)
     eps_lin_pos = np.where(eps_linear > 0, eps_linear, np.nan)
+    tablo_ratio_lin = np.where(pd.notna(eps_tablo_arr) & (eps_tablo_arr > 0) & pd.notna(eps_lin_pos), eps_tablo_arr / eps_lin_pos, np.nan)
     tablo_consistent = (
         profitable.to_numpy(dtype=bool)
-        & pd.notna(eps_tablo_arr)
-        & (eps_tablo_arr > 0)
-        & pd.notna(eps_lin_pos)
-        & ((eps_tablo_arr / eps_lin_pos) >= 0.25)
-        & ((eps_tablo_arr / eps_lin_pos) <= 3.50)
+        & pd.notna(tablo_ratio_lin)
+        & (tablo_ratio_lin >= 0.25)
+        & np.where(d_i_arr < 12.0, tablo_ratio_lin <= 60.0, tablo_ratio_lin <= 3.50)
     )
     damped_yoy_g = np.where(
         d_i_arr == 12.0,
         np.where(pd.notna(sg_arr), np.clip(sg_arr / 100.0, -0.35, 0.80) * 0.70, 0.0),
-        np.where(pd.notna(yoy_net_g), np.clip(yoy_net_g, -0.35, 0.80) * 0.65, 0.0),
+        np.where(pd.notna(yoy_net_g), np.clip(yoy_net_g, -0.60, 0.80) * 0.65, 0.0),
     )
     eps_ttm_yoy = np.where(tablo_consistent, eps_tablo_arr * (1.0 + damped_yoy_g) * qual_adj, np.nan)
 
@@ -2352,16 +2359,40 @@ def export_top30_ranking(df_all: pd.DataFrame, updated_syms: list, df_tape: pd.D
     is_12m_fresh_sales = (d_i_arr == 12.0) & valid_diff & (diff_m >= 2.0)
     is_6m_step_change = (d_i_arr == 6.0) & post_int_ok & pd.notna(fwd_rev) & pd.notna(ann_rev_pos) & (np.abs((fwd_rev / ann_rev_pos) - 1.0) >= 0.30)
 
-    w_rev = np.where(d_i_arr == 3.0, 0.50, np.where(d_i_arr == 6.0, np.where(is_6m_step_change, 0.85, 0.75), np.where(d_i_arr == 9.0, 0.65, np.where(is_12m_fresh_sales, 0.85, 0.50))))
+    # تشخیص شرکت‌های با فصلی‌بودن شدید نیمه دوم / هلدینگ‌های سودتقسیمی فصل چهارم (مثل نیشکر، سفارس، تبرک، فزر، بفجر، فخوز):
+    # در گزارش‌های میاندوره‌ای که EPS تابلو (TTM واقعی) بیش از ۲.۲ برابر برآورد خطی و فروش میاندوره‌ای است،
+    # بسط خطی حاشیه سود فصل کم‌سود منجر به P/E کاذب ۱۰۰ تا ۳۵۰ می‌شود؛ لذا TTM تعدیل‌شده با رشد نقطه‌به‌نقطه لنگر اصلی است.
+    eps_rev_pos = np.where(has_rev_e, eps_rev_runrate, np.nan)
+    is_heavy_seasonal = (
+        (d_i_arr < 12.0)
+        & has_ttm_e
+        & pd.notna(tablo_ratio_lin)
+        & (tablo_ratio_lin > 2.20)
+        & np.where(has_rev_e, (eps_tablo_arr / eps_rev_pos) > 2.20, True)
+    )
+
+    w_rev = np.where(
+        is_heavy_seasonal,
+        0.15,
+        np.where(d_i_arr == 3.0, 0.50, np.where(d_i_arr == 6.0, np.where(is_6m_step_change, 0.85, 0.75), np.where(d_i_arr == 9.0, 0.65, np.where(is_12m_fresh_sales, 0.85, 0.50)))),
+    )
     w_ttm = np.where(
-        has_rev_e,
-        np.where(d_i_arr == 3.0, 0.35, 0.0),
-        np.where(d_i_arr == 3.0, 0.55, np.where(d_i_arr == 6.0, 0.45, np.where(d_i_arr == 9.0, 0.25, 0.20))),
+        is_heavy_seasonal,
+        0.85,
+        np.where(
+            has_rev_e,
+            np.where(d_i_arr == 3.0, 0.35, 0.0),
+            np.where(d_i_arr == 3.0, 0.55, np.where(d_i_arr == 6.0, 0.45, np.where(d_i_arr == 9.0, 0.25, 0.20))),
+        ),
     )
     w_lin = np.where(
-        has_rev_e,
-        np.where(d_i_arr == 3.0, 0.15, np.where(d_i_arr == 6.0, np.where(is_6m_step_change, 0.15, 0.25), np.where(d_i_arr == 9.0, 0.35, np.where(is_12m_fresh_sales, 0.15, 0.50)))),
-        np.where(d_i_arr == 3.0, 0.45, np.where(d_i_arr == 6.0, 0.55, np.where(d_i_arr == 9.0, 0.75, 0.80))),
+        is_heavy_seasonal,
+        np.where(has_rev_e, 0.0, 0.15),
+        np.where(
+            has_rev_e,
+            np.where(d_i_arr == 3.0, 0.15, np.where(d_i_arr == 6.0, np.where(is_6m_step_change, 0.15, 0.25), np.where(d_i_arr == 9.0, 0.35, np.where(is_12m_fresh_sales, 0.15, 0.50)))),
+            np.where(d_i_arr == 3.0, 0.45, np.where(d_i_arr == 6.0, 0.55, np.where(d_i_arr == 9.0, 0.75, 0.80))),
+        ),
     )
 
     w_rev_eff = np.where(has_rev_e, w_rev, 0.0)
@@ -2386,8 +2417,11 @@ def export_top30_ranking(df_all: pd.DataFrame, updated_syms: list, df_tape: pd.D
         np.where(
             profitable & has_rev_e & (w_ttm_eff == 0.0), "آینده‌نگر خالص (فروش+میاندوره)",
             np.where(
-                profitable & has_rev_e & has_ttm_e, "ترکیبی ۳ماهه (فروش+TTM)",
-                np.where(profitable & has_ttm_e, "TTM فصلی‌زدایی + میاندوره", np.where(profitable, "میاندوره تعدیل‌شده", "—")),
+                profitable & is_heavy_seasonal, "فصلی‌زدایی (TTM+فروش)",
+                np.where(
+                    profitable & has_rev_e & has_ttm_e, "ترکیبی ۳ماهه (فروش+TTM)",
+                    np.where(profitable & has_ttm_e, "TTM فصلی‌زدایی + میاندوره", np.where(profitable, "میاندوره تعدیل‌شده", "—")),
+                ),
             ),
         ),
     )
@@ -2407,7 +2441,9 @@ def export_top30_ranking(df_all: pd.DataFrame, updated_syms: list, df_tape: pd.D
             ),
         ),
     )
-    ops["Forward_PE"] = np.where(ops["EPS_Forward"] > 0, (ops["قیمت_پایانی_0908"] / ops["EPS_Forward"]).round(2), np.nan)
+    raw_fwd_pe = np.where(ops["EPS_Forward"] > 0, (ops["قیمت_پایانی_0908"] / ops["EPS_Forward"]).round(2), np.nan)
+    extreme_pe_flag = pd.notna(raw_fwd_pe) & (raw_fwd_pe > 100.0)
+    ops["Forward_PE"] = np.where(extreme_pe_flag, np.nan, raw_fwd_pe)
     ind_med_pe = ops.groupby("صنعت")["Forward_PE"].transform(lambda s: s[(s > 0) & (s <= 50)].median())
     disc_raw = np.where((ops["Forward_PE"] > 0) & (ind_med_pe > 0), ((ind_med_pe - ops["Forward_PE"]) / ind_med_pe * 100.0).round(1), np.nan)
     ops["تخفیف_به_صنعت_%"] = np.where(pd.notna(disc_raw), np.clip(disc_raw, -200.0, 99.0), np.nan)
@@ -2424,13 +2460,14 @@ def export_top30_ranking(df_all: pd.DataFrame, updated_syms: list, df_tape: pd.D
         used_tablo_fallback, "⚠️ برمبنای EPS تابلو",
         np.where(~valid_period, "⚠️ بدون گزارش معتبر",
         np.where(ops["سود_خالص_دوره"].isna() | (ops["سود_خالص_دوره"] <= 0) | pd.isna(eps_period_eff) | (eps_period_eff <= 0), "⚠️ زیان‌ده / بدون EPS",
+        np.where(extreme_pe_flag, "⚠️ سود ناچیز (P/E غیرمعنادار)",
         np.where(has_heavy_non_rec, "⚠️ سود غیرتکرارشونده",
         np.where(high_debt_risk, "⚠️ ریسک بدهی و نقدینگی",
         np.where(neg_cfo_risk, "⚠️ جریان نقد عملیاتی منفی",
         np.where((~is_fin) & ops["کیفیت_سود"].notna() & (ops["کیفیت_سود"] < 0.55), "⚠️ سود غیرعملیاتی",
         np.where((~is_fin) & ops["کیفیت_سود"].notna() & (ops["کیفیت_سود"] > 3.0), "⚠️ هزینه مالی سنگین",
         np.where(ops["سود_انباشته"].notna() & (ops["سود_انباشته"] < 0), "⚠️ زیان انباشته",
-        np.where(ops["طول_دوره_ماه"] == 3.0, "⚠️ گزارش ۳ ماهه", "✅ باکیفیت")))))))))
+        np.where(ops["طول_دوره_ماه"] == 3.0, "⚠️ گزارش ۳ ماهه", "✅ باکیفیت"))))))))))
     )
 
     # فاز ۱: برآورد دقیق Forward DPS و Forward P/D با لحاظ توان قانونی تقسیم سود، جریان نقد عملیاتی و ارزش زمانی مجمع
@@ -2457,7 +2494,8 @@ def export_top30_ranking(df_all: pd.DataFrame, updated_syms: list, df_tape: pd.D
     ops["Forward_DPS"] = np.where(eps_fwd_arr > 0, np.round(final_dps, 0), np.nan)
     eps_fwd_pos = np.where(eps_fwd_arr > 0, eps_fwd_arr, np.nan)
     ops["درصد_تقسیم_سود_%"] = np.where(eps_fwd_arr > 0, np.round(np.clip(ops["Forward_DPS"].to_numpy(dtype=float) / eps_fwd_pos, 0.0, 1.0) * 100.0, 1), np.nan)
-    ops["Forward_PD"] = np.where(has_price & (ops["Forward_DPS"] > 0), (ops["قیمت_پایانی_0908"] / ops["Forward_DPS"]).round(2), np.nan)
+    raw_fwd_pd = np.where(has_price & (ops["Forward_DPS"] > 0), (ops["قیمت_پایانی_0908"] / ops["Forward_DPS"]).round(2), np.nan)
+    ops["Forward_PD"] = np.where(pd.notna(raw_fwd_pd) & (raw_fwd_pd <= 150.0) & (~extreme_pe_flag), raw_fwd_pd, np.nan)
     ops["بازده_نقدی_%"] = np.where(has_price & ops["Forward_DPS"].notna(), ((ops["Forward_DPS"] / ops["قیمت_پایانی_0908"]) * 100.0).round(1), np.nan)
     # ارزش زمانی مجمع (تنزیل ماهانه ۲.۵٪ تا تاریخ تخمینی مجمع = ۳.۵ ماه پس از پایان سال مالی)
     months_to_agm = np.where(pd.notna(m_elapsed), np.clip((12.0 - m_elapsed) + 3.5, 1.5, 13.5), 6.0)
