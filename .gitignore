@@ -13,12 +13,14 @@ codal_history_cache/
 pe_history_cache/
 tape_history_cache/
 stock_card_cache/
+stock_card/stock_card_cache/
 
 # Generated reports, snapshots & runtime state
 *.csv
 *.xlsx
 Strategy_Dashboard.html
 Stock_Comparison_Dashboard.html
+stock_card/Stock_Comparison_Dashboard.html
 seen_tracing.json
 prev_top_snapshot.json
 

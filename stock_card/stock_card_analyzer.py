@@ -40,12 +40,13 @@ from bs4 import BeautifulSoup
 from stock_card_template import render_dashboard_html
 
 BASE_DIR = Path(__file__).resolve().parent
+ROOT_DIR = BASE_DIR.parent
 CACHE_DIR = BASE_DIR / "stock_card_cache"
-EXCEL_CACHE_DIR = BASE_DIR / "excel_cache"
-CODAL_HIST_DIR = BASE_DIR / "codal_history_cache"
+EXCEL_CACHE_DIR = ROOT_DIR / "excel_cache"
+CODAL_HIST_DIR = ROOT_DIR / "codal_history_cache"
 DEFAULT_WATCHLIST = BASE_DIR / "watchlist.txt"
 DEFAULT_OUTPUT_HTML = BASE_DIR / "Stock_Comparison_Dashboard.html"
-PARSED_CSV_PATH = BASE_DIR / "Codal_Parsed_Numbers_Latest.csv"
+PARSED_CSV_PATH = ROOT_DIR / "Codal_Parsed_Numbers_Latest.csv"
 
 CODAL_HEADERS = {
     "User-Agent": (
