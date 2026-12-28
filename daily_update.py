@@ -936,12 +936,14 @@ def detect_months(title: str) -> float:
         if pat in t: return m
     return np.nan
 
-def fetch_all_recent_codal(from_date: str, to_date: str) -> list:
+def fetch_all_recent_codal(from_date: str, to_date: str, seen_tracing: set | None = None, stop_on_seen: bool = False) -> list:
     try:
         session.get("https://codal.ir/", timeout=(15, 25))
         time.sleep(1.5)
     except Exception: pass
     items = []
+    seen_set = seen_tracing or set()
+    consecutive_seen = 0
     for page in range(1, 31):
         params = {"Audited": "true", "AuditorRef": "-1", "Category": "-1", "Childs": "false", "CompanyState": "-1", "CompanyType": "-1", "Consolidatable": "true", "FromDate": from_date, "ToDate": to_date, "IsNotAudited": "false", "Length": "-1", "LetterType": "-1", "Mains": "true", "NotAudited": "true", "NotConsolidatable": "true", "PageNumber": str(page), "Publisher": "false", "TracingNo": "-1", "search": "true"}
         for attempt in range(1, 4):
@@ -959,8 +961,23 @@ def fetch_all_recent_codal(from_date: str, to_date: str) -> list:
                 data = resp.json()
                 letters = data.get("Letters", [])
                 if not letters: return items
-                items.extend(letters)
-                print(f"کدال صفحه {page}/{data.get('Page', 1)} دریافت شد ({len(letters)} اطلاعیه).")
+                new_on_page = 0
+                reached_prev_run = False
+                for lt in letters:
+                    tno = str(lt.get("TracingNo") or "")
+                    if stop_on_seen and tno and tno in seen_set:
+                        consecutive_seen += 1
+                        if consecutive_seen >= 5:
+                            reached_prev_run = True
+                            break
+                        continue
+                    consecutive_seen = 0
+                    items.append(lt)
+                    new_on_page += 1
+                print(f"کدال صفحه {page}/{data.get('Page', 1)} دریافت شد ({new_on_page} اطلاعیه جدید از {len(letters)}).")
+                if reached_prev_run:
+                    print("به نقطه اجرای قبلی کدال رسیدیم؛ بررسی صفحات قدیمی‌تر متوقف شد.")
+                    return items
                 if page >= data.get("Page", 1): return items
                 break
             except Exception as e:
@@ -2827,7 +2844,8 @@ def run_daily_update(offline: bool = False, reparse: bool = False, days_back: in
         if col not in df_master.columns:
             df_master[col] = np.nan
 
-    df_master = backfill_cache_metrics(df_master, force_reparse=reparse)
+    if (not only_new) or reparse:
+        df_master = backfill_cache_metrics(df_master, force_reparse=reparse)
     seen_tracing = set(json.load(open(SEEN_FILE, "r", encoding="utf-8"))) if os.path.exists(SEEN_FILE) else set()
 
     updated_syms = []
@@ -2877,16 +2895,20 @@ def run_daily_update(offline: bool = False, reparse: bool = False, days_back: in
 
         from_d, to_d = get_date_window(days_back=days_back)
         print(f"بررسی اطلاعیه‌های جدید کدال از {from_d} تا {to_d}...")
-        recent_letters = fetch_all_recent_codal(from_d, to_d)
+        recent_letters = fetch_all_recent_codal(from_d, to_d, seen_tracing=seen_tracing, stop_on_seen=only_new)
 
         for item in reversed(recent_letters):
             tno, raw_sym, title, excel_rel, letter_rel = str(item.get("TracingNo")), norm(item.get("Symbol")), norm(item.get("Title")), item.get("ExcelUrl") or "", item.get("Url") or ""
             sym = REVERSE_CODAL_ALIASES.get(raw_sym, raw_sym)
             if not sym or (not excel_rel and not letter_rel) or tno in seen_tracing or sym not in df_master["نماد"].values:
+                if tno and tno != "None":
+                    seen_tracing.add(tno)
                 continue
             is_m = ("گزارش فعالیت ماهانه" in title) or ("صورت وضعیت پرتفوی" in title)
             is_i = any(k in title for k in ["صورت‌های مالی", "صورتهای مالی", "میاندوره‌ای"])
             if not (is_m or is_i):
+                if tno and tno != "None":
+                    seen_tracing.add(tno)
                 continue
 
             idx = df_master.index[df_master["نماد"] == sym][0]
