@@ -917,12 +917,15 @@ def add_portfolio_sheet_to_workbook(
         broker = "" if pd.isna(prow.get("کارگزار ناظر")) else str(prow.get("کارگزار ناظر")).strip()
         trade_code = "" if pd.isna(prow.get("کد سهامداری")) else str(prow.get("کد سهامداری")).strip()
         qty = float(prow["_qty"])
-        val_rial = float(prow["_val"])
-        stats["total_value_rial"] += val_rial
+        csv_val_rial = float(prow["_val"])
 
         analysis_type, base_sym, rec = resolve_portfolio_symbol(raw_sym, asset_type, cname_raw, ops_map, inv_map)
         is_ops = analysis_type.startswith("تولیدی/بانکی")
         is_inv = analysis_type == "هلدینگ/سرمایه‌گذاری (P/NAV)"
+
+        price_live = parse_number(rec.get("قیمت پایانی")) if rec is not None else None
+        val_rial = round(qty * price_live) if (price_live is not None and price_live > 0 and qty > 0) else csv_val_rial
+        stats["total_value_rial"] += val_rial
 
         if is_ops:
             stats["ops_count"] += 1
@@ -1074,7 +1077,8 @@ def add_portfolio_sheet_to_workbook(
         else:
             size_tier = "—"
 
-        # فرمول‌های زنده درصد از کل، سود و زیان، و سود نقدی تخمینی
+        # فرمول‌های زنده ارزش ریالی (قیمت پایانی × تعداد سهم)، درصد از کل، سود و زیان، و سود نقدی تخمینی
+        val_formula = f"=IF(AND(ISNUMBER({c_qty}{r}),{c_qty}{r}>0,ISNUMBER({c_price}{r}),{c_price}{r}>0), ROUND({c_qty}{r}*{c_price}{r}, 0), {int(round(csv_val_rial))})"
         pct_formula = f"=IF(${c_val}${total_row}>0, ROUND({c_val}{r}/${c_val}${total_row}*100, 2), 0)"
         pnl_formula = (
             f'=IF(AND(ISNUMBER({c_cost}{r}),{c_cost}{r}>0,ISNUMBER({c_qty}{r}),{c_qty}{r}>0),'
@@ -1099,7 +1103,7 @@ def add_portfolio_sheet_to_workbook(
             cost_cell_val,
             _v(price),
             _v(today_close_pct),
-            int(round(val_rial)),
+            val_formula,
             pnl_formula,
             pnl_pct_formula,
             pct_formula,
@@ -1184,7 +1188,7 @@ def add_portfolio_sheet_to_workbook(
 
             # فرمت اعداد
             if hn in {"ردیف", "تعداد سهم", "قیمت تمام شده خرید", "ارزش ریالی", "قیمت پایانی", "EPS Forward", "Forward DPS", "NAV هر سهم", "ارزش منصفانه پایه", "امتیاز تاییدیه ۴گانه"}:
-                if hn == "قیمت تمام شده خرید" or isinstance(v, (int, float, np.number)):
+                if hn in {"قیمت تمام شده خرید", "ارزش ریالی"} or isinstance(v, (int, float, np.number)):
                     c.number_format = "#,##0"
             elif hn == "سود و زیان (ریال)":
                 c.number_format = "+#,##0;-#,##0;0"
