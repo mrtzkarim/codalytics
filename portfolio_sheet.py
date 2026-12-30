@@ -733,6 +733,7 @@ def add_portfolio_sheet_to_workbook(
         "آخرین گزارش ماهانه",
         "آخرین گزارش فصلی",
         "ارزش بازار همت",
+        "اندازه شرکت",
         "EPS Forward",
         "Forward P/E",
         "Forward DPS",
@@ -782,6 +783,7 @@ def add_portfolio_sheet_to_workbook(
         "آخرین گزارش ماهانه": 20,
         "آخرین گزارش فصلی": 20,
         "ارزش بازار همت": 12,
+        "اندازه شرکت": 12,
         "EPS Forward": 12,
         "Forward P/E": 11,
         "Forward DPS": 12,
@@ -1061,6 +1063,17 @@ def add_portfolio_sheet_to_workbook(
             if monthly_state == "fresh":
                 stats["monthly_fresh_count"] += 1
 
+        # دسته‌بندی اندازه شرکت بر مبنای ارزش بازار (همت): بزرگ ≥ ۱۰۰ | متوسط ۲۰ تا ۱۰۰ | کوچک < ۲۰
+        if isinstance(mcap, (int, float)):
+            if mcap >= 100.0:
+                size_tier = "بزرگ"
+            elif mcap >= 20.0:
+                size_tier = "متوسط"
+            else:
+                size_tier = "کوچک"
+        else:
+            size_tier = "—"
+
         # فرمول‌های زنده درصد از کل، سود و زیان، و سود نقدی تخمینی
         pct_formula = f"=IF(${c_val}${total_row}>0, ROUND({c_val}{r}/${c_val}${total_row}*100, 2), 0)"
         pnl_formula = (
@@ -1094,6 +1107,7 @@ def add_portfolio_sheet_to_workbook(
             monthly_label,
             quarterly_label,
             _v(mcap),
+            size_tier,
             _v(eps_f),
             _v(fpe),
             _v(dps_f),
@@ -1148,6 +1162,13 @@ def add_portfolio_sheet_to_workbook(
                 c.font = f_bold
             elif hn == "سال مالی" and v != "—":
                 c.font = f_bold
+            elif hn == "اندازه شرکت" and v != "—":
+                if v == "بزرگ":
+                    c.fill, c.font = fill_total, f_bold
+                elif v == "متوسط":
+                    c.fill, c.font = fill_yellow, f_yellow
+                elif v == "کوچک":
+                    c.fill, c.font = fill_green, f_green
             elif hn == "آخرین گزارش ماهانه":
                 if monthly_state == "fresh":
                     c.fill, c.font = fill_green, f_green
