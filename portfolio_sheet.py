@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import argparse
+import datetime
 import glob
 import math
 import os
@@ -51,6 +52,23 @@ DEFAULT_PORTFOLIO_CANDIDATES = (
     "portfolio.csv",
     "portfolio.xlsx",
 )
+
+JALALI_MONTH_NAMES = {
+    1: "فروردین",
+    2: "اردیبهشت",
+    3: "خرداد",
+    4: "تیر",
+    5: "مرداد",
+    6: "شهریور",
+    7: "مهر",
+    8: "آبان",
+    9: "آذر",
+    10: "دی",
+    11: "بهمن",
+    12: "اسفند",
+}
+
+PERSIAN_DIGITS_MAP = str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789")
 
 IND_COLORS = {
     "پالایشی": "FCE4D6",
@@ -430,6 +448,138 @@ def _read_sheet_records(ws) -> dict[str, dict[str, Any]]:
     return records
 
 
+def _gregorian_to_jalali(gy: int, gm: int, gd: int) -> tuple[int, int, int]:
+    g_d_m = [0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334]
+    gy2 = gy + 1 if gm > 2 else gy
+    days = 355666 + (365 * gy) + ((gy2 + 3) // 4) - ((gy2 + 99) // 100) + ((gy2 + 399) // 400) + gd + g_d_m[gm - 1]
+    jy = -1595 + (33 * (days // 12053))
+    days %= 12053
+    jy += 4 * (days // 1461)
+    days %= 1461
+    if days > 365:
+        jy += (days - 1) // 365
+        days = (days - 1) % 365
+    if days < 186:
+        jm = 1 + (days // 31)
+        jd = 1 + (days % 31)
+    else:
+        jm = 7 + ((days - 186) // 30)
+        jd = 1 + ((days - 186) % 30)
+    return jy, jm, jd
+
+
+def _prev_jalali_ym(y: int, m: int) -> tuple[int, int]:
+    return (y - 1, 12) if m <= 1 else (y, m - 1)
+
+
+def _jalali_ym_diff(ym_a: tuple[int, int], ym_b: tuple[int, int]) -> int:
+    return (ym_a[0] - ym_b[0]) * 12 + (ym_a[1] - ym_b[1])
+
+
+def _extract_jalali_ym(text: Any) -> tuple[int, int] | None:
+    if text is None or (isinstance(text, float) and math.isnan(text)):
+        return None
+    s = str(text).translate(PERSIAN_DIGITS_MAP)
+    m = re.search(r"(13\d{2}|14\d{2})[/\-](1[0-2]|0?[1-9])(?![0-9])", s)
+    if not m:
+        return None
+    return (int(m.group(1)), int(m.group(2)))
+
+
+def _detect_period_months(title: Any, col_len: Any = None) -> int | None:
+    num = parse_number(col_len)
+    if num is not None and int(round(num)) in (3, 6, 9, 12):
+        return int(round(num))
+    if title is None or (isinstance(title, float) and math.isnan(title)):
+        return None
+    t = str(title).replace("ي", "ی").replace("ك", "ک").translate(PERSIAN_DIGITS_MAP)
+    for m_val, pat in ((3, "3 ماهه"), (6, "6 ماهه"), (9, "9 ماهه"), (12, "سال مالی"), (12, "12 ماهه")):
+        if pat in t:
+            return m_val
+    return None
+
+
+def _resolve_expected_monthly_ym(jalali_today: str = "") -> tuple[int, int]:
+    ym = _extract_jalali_ym(jalali_today)
+    if ym is None:
+        today = datetime.date.today()
+        jy, jm, _ = _gregorian_to_jalali(today.year, today.month, today.day)
+        ym = (jy, jm)
+    return _prev_jalali_ym(ym[0], ym[1])
+
+
+def _load_codal_report_meta(
+    jalali_today: str = "",
+    search_dirs: list[Path] | None = None,
+) -> dict[str, dict[str, Any]]:
+    """استخراج سال مالی، وضعیت آخرین گزارش ماهانه و دوره گزارش فصلی از Codal_Parsed_Numbers_Latest.csv."""
+    dirs = search_dirs or [Path.cwd(), Path(__file__).resolve().parent]
+    csv_path: Path | None = None
+    for d in dirs:
+        cand = d / "Codal_Parsed_Numbers_Latest.csv"
+        if cand.exists():
+            csv_path = cand
+            break
+    if csv_path is None:
+        return {}
+
+    try:
+        df = pd.read_csv(csv_path, encoding="utf-8-sig")
+    except Exception:
+        return {}
+
+    if "نماد" not in df.columns:
+        return {}
+
+    exp_ym = _resolve_expected_monthly_ym(jalali_today)
+    prev_exp_ym = _prev_jalali_ym(exp_ym[0], exp_ym[1])
+    meta: dict[str, dict[str, Any]] = {}
+
+    for _, row in df.iterrows():
+        ns = normalize_symbol(row.get("نماد"))
+        if not ns:
+            continue
+        int_title = row.get("عنوان_صورت_مالی")
+        mon_title = row.get("عنوان_ماهانه")
+        plen = _detect_period_months(int_title, row.get("طول_دوره_ماه"))
+        int_ym = _extract_jalali_ym(int_title)
+        mon_ym = _extract_jalali_ym(mon_title)
+
+        if int_ym is not None and plen is not None:
+            fy_m = ((int_ym[1] + (12 - plen) - 1) % 12) + 1
+            fiscal_year = JALALI_MONTH_NAMES.get(fy_m, "—")
+            q_label = f"{plen} ماهه ({JALALI_MONTH_NAMES.get(int_ym[1], int_ym[1])} {int_ym[0]})"
+            q_stale = _jalali_ym_diff(exp_ym, int_ym) > 4
+        else:
+            fiscal_year = "—"
+            q_label = "—"
+            q_stale = False
+
+        if mon_ym is not None:
+            m_lbl = f"{JALALI_MONTH_NAMES.get(mon_ym[1], mon_ym[1])} {mon_ym[0]}"
+            if mon_ym >= exp_ym:
+                m_str = f"✅ {m_lbl} (جدید)"
+                m_state = "fresh"
+            elif mon_ym == prev_exp_ym:
+                m_str = f"⏳ {m_lbl} (ماه قبل)"
+                m_state = "prev"
+            else:
+                m_str = f"⚠️ {m_lbl} (قدیمی)"
+                m_state = "old"
+        else:
+            m_str = "—"
+            m_state = "none"
+
+        meta[ns] = {
+            "fiscal_year": fiscal_year,
+            "monthly_label": m_str,
+            "monthly_state": m_state,
+            "quarterly_label": q_label,
+            "quarterly_stale": q_stale,
+        }
+    return meta
+
+
 def resolve_portfolio_symbol(
     raw_sym: str,
     asset_type: str,
@@ -494,6 +644,7 @@ def add_portfolio_sheet_to_workbook(
     df_port = load_portfolio_dataframe(portfolio_path)
     ops_raw = _read_sheet_records(wb[OPS_SHEET_NAME])
     inv_raw = _read_sheet_records(wb[INV_SHEET_NAME]) if INV_SHEET_NAME in wb.sheetnames else {}
+    codal_meta = _load_codal_report_meta(jalali_today=jalali_today)
 
     if close_pct_map is None:
         close_pct_map = fetch_today_close_pct_map(allow_network=fetch_live_close_pct)
@@ -550,6 +701,7 @@ def add_portfolio_sheet_to_workbook(
     fill_navy = PatternFill("solid", fgColor="1B365D")
     fill_head = PatternFill("solid", fgColor="244062")
     fill_head_cost = PatternFill("solid", fgColor="2F5597")
+    fill_head_codal = PatternFill("solid", fgColor="2C4D75")
     fill_head_nav = PatternFill("solid", fgColor="4B3B6B")
     fill_head_tape = PatternFill("solid", fgColor="1F5C4E")
     fill_sub = PatternFill("solid", fgColor="E9EDF4")
@@ -577,6 +729,9 @@ def add_portfolio_sheet_to_workbook(
         "سود و زیان (ریال)",
         "سود و زیان %",
         "درصد از کل %",
+        "سال مالی",
+        "آخرین گزارش ماهانه",
+        "آخرین گزارش فصلی",
         "ارزش بازار همت",
         "EPS Forward",
         "Forward P/E",
@@ -623,6 +778,9 @@ def add_portfolio_sheet_to_workbook(
         "سود و زیان (ریال)": 16,
         "سود و زیان %": 12,
         "درصد از کل %": 11,
+        "سال مالی": 11,
+        "آخرین گزارش ماهانه": 20,
+        "آخرین گزارش فصلی": 20,
         "ارزش بازار همت": 12,
         "EPS Forward": 12,
         "Forward P/E": 11,
@@ -637,7 +795,7 @@ def add_portfolio_sheet_to_workbook(
         "P/B": 9,
         "ROE %": 10,
         "کیفیت سود": 10,
-        "شتاب فروش %": 13,
+        "شتاب فروش %": 16,
         "نسبت جاری": 10,
         "ارزش منصفانه پایه": 13,
         "پتانسیل رشد %": 12,
@@ -659,6 +817,7 @@ def add_portfolio_sheet_to_workbook(
     col_let = {h: get_column_letter(idx) for idx, h in enumerate(headers, 1)}
     hidden_cols = {"نوع دارایی", "کارگزار ناظر", "کد سهامداری", "وضعیت گزارش"}
     cost_header_cols = {"قیمت تمام شده خرید", "سود و زیان (ریال)", "سود و زیان %"}
+    codal_header_cols = {"سال مالی", "آخرین گزارش ماهانه", "آخرین گزارش فصلی"}
     nav_header_cols = {"NAV هر سهم", "P/NAV", "تخفیف به NAV %"}
     tape_header_cols = {"قدرت خریدار حقیقی", "خالص ورود پول میلیارد", "امتیاز تاییدیه ۴گانه", "وضعیت تابلوخوانی"}
 
@@ -690,6 +849,8 @@ def add_portfolio_sheet_to_workbook(
         c = ws.cell(row=header_row, column=idx, value=h)
         if h in cost_header_cols:
             c.fill = fill_head_cost
+        elif h in codal_header_cols:
+            c.fill = fill_head_codal
         elif h in nav_header_cols:
             c.fill = fill_head_nav
         elif h in tape_header_cols:
@@ -730,6 +891,8 @@ def add_portfolio_sheet_to_workbook(
         "all_w_score_den": 0.0,
         "all_w_chg_num": 0.0,
         "all_w_chg_den": 0.0,
+        "monthly_fresh_count": 0,
+        "monthly_total_count": 0,
     }
 
     total_row = data_start_row + len(df_port)
@@ -886,6 +1049,18 @@ def add_portfolio_sheet_to_workbook(
             stats["all_w_chg_num"] += today_close_pct * val_rial
             stats["all_w_chg_den"] += val_rial
 
+        # اطلاعات سال مالی، آخرین گزارش ماهانه و آخرین گزارش فصلی از دیتابیس کدال
+        cmeta = codal_meta.get(ns_base) or codal_meta.get(ns_raw) or {}
+        fiscal_year = cmeta.get("fiscal_year", "—")
+        monthly_label = cmeta.get("monthly_label", "—")
+        monthly_state = cmeta.get("monthly_state", "none")
+        quarterly_label = cmeta.get("quarterly_label", "—")
+        quarterly_stale = bool(cmeta.get("quarterly_stale", False))
+        if monthly_state != "none":
+            stats["monthly_total_count"] += 1
+            if monthly_state == "fresh":
+                stats["monthly_fresh_count"] += 1
+
         # فرمول‌های زنده درصد از کل، سود و زیان، و سود نقدی تخمینی
         pct_formula = f"=IF(${c_val}${total_row}>0, ROUND({c_val}{r}/${c_val}${total_row}*100, 2), 0)"
         pnl_formula = (
@@ -915,6 +1090,9 @@ def add_portfolio_sheet_to_workbook(
             pnl_formula,
             pnl_pct_formula,
             pct_formula,
+            fiscal_year,
+            monthly_label,
+            quarterly_label,
             _v(mcap),
             _v(eps_f),
             _v(fpe),
@@ -968,6 +1146,20 @@ def add_portfolio_sheet_to_workbook(
             elif hn == "قیمت تمام شده خرید":
                 c.fill = fill_input
                 c.font = f_bold
+            elif hn == "سال مالی" and v != "—":
+                c.font = f_bold
+            elif hn == "آخرین گزارش ماهانه":
+                if monthly_state == "fresh":
+                    c.fill, c.font = fill_green, f_green
+                elif monthly_state == "prev":
+                    c.fill, c.font = fill_yellow, f_yellow
+                elif monthly_state == "old":
+                    c.fill, c.font = fill_red, f_red
+            elif hn == "آخرین گزارش فصلی" and v != "—":
+                if quarterly_stale:
+                    c.fill, c.font = fill_yellow, f_yellow
+                elif str(v).startswith("12 "):
+                    c.font = f_bold
 
             # فرمت اعداد
             if hn in {"ردیف", "تعداد سهم", "قیمت تمام شده خرید", "ارزش ریالی", "قیمت پایانی", "EPS Forward", "Forward DPS", "NAV هر سهم", "ارزش منصفانه پایه", "امتیاز تاییدیه ۴گانه"}:
@@ -1063,6 +1255,12 @@ def add_portfolio_sheet_to_workbook(
         value=f'=IF({total_cost_expr}>0, ROUND({c_pnl}{total_row}/{total_cost_expr}*100, 2), "—")',
     ).number_format = '+0.00"%";-0.00"%";0.00"%"'
     ws.cell(row=total_row, column=col_idx["درصد از کل %"], value=f"=ROUND(SUM({c_pct}{data_start_row}:{c_pct}{last_data_row}), 1)").number_format = "#,##0.0"
+    if stats["monthly_total_count"] > 0:
+        ws.cell(
+            row=total_row,
+            column=col_idx["آخرین گزارش ماهانه"],
+            value=f"{stats['monthly_fresh_count']} از {stats['monthly_total_count']} به‌روز",
+        )
 
     # میانگین‌های وزنی (برای P/E و P/D پورتفوی از میانگین هارمونیک = مجموع ارزش / مجموع سود یا سود نقدی استفاده می‌شود)
     w_chg = round(stats["all_w_chg_num"] / stats["all_w_chg_den"], 2) if stats["all_w_chg_den"] > 0 else "—"
